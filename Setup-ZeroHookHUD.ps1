@@ -29,6 +29,9 @@ public static class SetupNative {
     [DllImport("user32.dll")]
     public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForSystem();
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
@@ -44,6 +47,17 @@ public static class SetupNative {
 
 try { [SetupNative]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } catch {}
 
+# Exact DPI scaling factor so layout matches scaled fonts cleanly at 100%, 125%, 150%, 200%, etc.
+$script:dpiScale = 1.0
+try {
+    $sysDpi = [SetupNative]::GetDpiForSystem()
+    if ($sysDpi -ge 96 -and $sysDpi -le 288) {
+        $script:dpiScale = $sysDpi / 96.0
+    }
+} catch {}
+
+function S([double]$v) { return [int][math]::Round($v * $script:dpiScale) }
+
 $sourceScript = Join-Path $PSScriptRoot 'ZeroHookHUD.ps1'
 if (-not (Test-Path $sourceScript)) {
     [System.Windows.Forms.MessageBox]::Show(
@@ -56,32 +70,38 @@ if (-not (Test-Path $sourceScript)) {
 }
 
 # Colors (matches ZeroHookHUD's dark slate + emerald palette)
-$cBg       = [System.Drawing.Color]::FromArgb(18, 21, 27)
-$cCard     = [System.Drawing.Color]::FromArgb(25, 29, 38)
-$cBorder   = [System.Drawing.Color]::FromArgb(44, 51, 66)
-$cInputBg  = [System.Drawing.Color]::FromArgb(15, 18, 24)
-$cText     = [System.Drawing.Color]::FromArgb(232, 236, 242)
-$cMuted    = [System.Drawing.Color]::FromArgb(148, 160, 180)
-$cAccent   = [System.Drawing.Color]::FromArgb(52, 199, 132)
-$cAccentDk = [System.Drawing.Color]::FromArgb(36, 165, 108)
-$cDangerBg = [System.Drawing.Color]::FromArgb(46, 24, 28)
-$cDangerFg = [System.Drawing.Color]::FromArgb(242, 112, 112)
+$cBg        = [System.Drawing.Color]::FromArgb(18, 21, 27)
+$cCard      = [System.Drawing.Color]::FromArgb(25, 29, 38)
+$cBorder    = [System.Drawing.Color]::FromArgb(44, 51, 66)
+$cInputBg   = [System.Drawing.Color]::FromArgb(15, 18, 24)
+$cText      = [System.Drawing.Color]::FromArgb(232, 236, 242)
+$cMuted     = [System.Drawing.Color]::FromArgb(148, 160, 180)
+$cAccent    = [System.Drawing.Color]::FromArgb(52, 199, 132)
+$cAccentBtn = [System.Drawing.Color]::FromArgb(34, 158, 104)
+$cAccentHov = [System.Drawing.Color]::FromArgb(42, 178, 118)
+$cDangerBg  = [System.Drawing.Color]::FromArgb(44, 22, 26)
+$cDangerHov = [System.Drawing.Color]::FromArgb(62, 28, 34)
+$cDangerFg  = [System.Drawing.Color]::FromArgb(242, 112, 112)
+$cBtnHov    = [System.Drawing.Color]::FromArgb(36, 42, 54)
 
-$fTitle  = New-Object System.Drawing.Font("Segoe UI Semibold", 15, [System.Drawing.FontStyle]::Regular)
-$fSub    = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Regular)
-$fSec    = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5, [System.Drawing.FontStyle]::Regular)
-$fBody   = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
-$fBtn    = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5, [System.Drawing.FontStyle]::Regular)
+$fTitle = New-Object System.Drawing.Font("Segoe UI Semibold", 15, [System.Drawing.FontStyle]::Regular)
+$fSub   = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Regular)
+$fSec   = New-Object System.Drawing.Font("Segoe UI Semibold", 8.5, [System.Drawing.FontStyle]::Regular)
+$fBody  = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
+$fBtn   = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5, [System.Drawing.FontStyle]::Regular)
+
+$winW  = S 560
+$pad   = S 22
+$cardW = $winW - ($pad * 2)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ZeroHookHUD Setup"
-$form.ClientSize = New-Object System.Drawing.Size(480, 520)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
 $form.MaximizeBox = $false
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $form.BackColor = $cBg
 $form.ForeColor = $cText
-$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
 $form.Add_HandleCreated({ [SetupNative]::EnableDarkTitleBar($form.Handle) })
 
 function New-Card($x, $y, $w, $h) {
@@ -98,13 +118,27 @@ function New-Card($x, $y, $w, $h) {
     return $p
 }
 
+function New-CheckRow($parent, $text, $y, $checked) {
+    $cb = New-Object System.Windows.Forms.CheckBox
+    $cb.Text = $text
+    $cb.Font = $fBody
+    $cb.ForeColor = $cText
+    $cb.Checked = $checked
+    $cb.AutoSize = $false
+    $cb.Size = New-Object System.Drawing.Size(($parent.Width - (S 32)), (S 24))
+    $cb.Location = New-Object System.Drawing.Point((S 16), $y)
+    $cb.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $parent.Controls.Add($cb)
+    return $cb
+}
+
 # Header
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.Text = "ZeroHookHUD"
 $lblTitle.Font = $fTitle
 $lblTitle.ForeColor = $cText
 $lblTitle.AutoSize = $true
-$lblTitle.Location = New-Object System.Drawing.Point(20, 16)
+$lblTitle.Location = New-Object System.Drawing.Point($pad, (S 16))
 $form.Controls.Add($lblTitle)
 
 $lblSub = New-Object System.Windows.Forms.Label
@@ -112,11 +146,13 @@ $lblSub.Text = "Zero-injection ETW FPS counter & alert-only hardware watchdog"
 $lblSub.Font = $fSub
 $lblSub.ForeColor = $cMuted
 $lblSub.AutoSize = $true
-$lblSub.Location = New-Object System.Drawing.Point(22, 46)
+$lblSub.Location = New-Object System.Drawing.Point(($pad + (S 2)), (S 48))
 $form.Controls.Add($lblSub)
 
 # Card 1: Overlay & Startup Options
-$cardOpts = New-Card 20 76 440 182
+$cardOptsY = S 80
+$cardOptsH = S 198
+$cardOpts = New-Card $pad $cardOptsY $cardW $cardOptsH
 $form.Controls.Add($cardOpts)
 
 $lblOpts = New-Object System.Windows.Forms.Label
@@ -124,41 +160,19 @@ $lblOpts.Text = "OPTIONS"
 $lblOpts.Font = $fSec
 $lblOpts.ForeColor = $cAccent
 $lblOpts.AutoSize = $true
-$lblOpts.Location = New-Object System.Drawing.Point(14, 12)
+$lblOpts.Location = New-Object System.Drawing.Point((S 16), (S 14))
 $cardOpts.Controls.Add($lblOpts)
 
-$chkShowFps = New-Object System.Windows.Forms.CheckBox
-$chkShowFps.Text = "Show FPS counter while a game is in focus"
-$chkShowFps.Font = $fBody; $chkShowFps.ForeColor = $cText; $chkShowFps.Checked = $true
-$chkShowFps.AutoSize = $true; $chkShowFps.Location = New-Object System.Drawing.Point(16, 38)
-$cardOpts.Controls.Add($chkShowFps)
-
-$chkAlwaysStats = New-Object System.Windows.Forms.CheckBox
-$chkAlwaysStats.Text = "Always show compact VRAM / GPU / RAM stats (off = alert-only)"
-$chkAlwaysStats.Font = $fBody; $chkAlwaysStats.ForeColor = $cText; $chkAlwaysStats.Checked = $false
-$chkAlwaysStats.AutoSize = $true; $chkAlwaysStats.Location = New-Object System.Drawing.Point(16, 66)
-$cardOpts.Controls.Add($chkAlwaysStats)
-
-$chkAutoStart = New-Object System.Windows.Forms.CheckBox
-$chkAutoStart.Text = "Auto-start at Windows login (Task Scheduler, no UAC prompt)"
-$chkAutoStart.Font = $fBody; $chkAutoStart.ForeColor = $cText; $chkAutoStart.Checked = $true
-$chkAutoStart.AutoSize = $true; $chkAutoStart.Location = New-Object System.Drawing.Point(16, 94)
-$cardOpts.Controls.Add($chkAutoStart)
-
-$chkShortcut = New-Object System.Windows.Forms.CheckBox
-$chkShortcut.Text = "Create Desktop shortcut"
-$chkShortcut.Font = $fBody; $chkShortcut.ForeColor = $cText; $chkShortcut.Checked = $false
-$chkShortcut.AutoSize = $true; $chkShortcut.Location = New-Object System.Drawing.Point(16, 122)
-$cardOpts.Controls.Add($chkShortcut)
-
-$chkLaunch = New-Object System.Windows.Forms.CheckBox
-$chkLaunch.Text = "Launch ZeroHookHUD right after setup"
-$chkLaunch.Font = $fBody; $chkLaunch.ForeColor = $cText; $chkLaunch.Checked = $true
-$chkLaunch.AutoSize = $true; $chkLaunch.Location = New-Object System.Drawing.Point(16, 150)
-$cardOpts.Controls.Add($chkLaunch)
+$chkShowFps     = New-CheckRow $cardOpts "Show FPS counter while a game is in focus"                    (S 40)  $true
+$chkAlwaysStats = New-CheckRow $cardOpts "Always show compact VRAM / GPU / RAM stats (off = alert-only)" (S 70)  $false
+$chkAutoStart   = New-CheckRow $cardOpts "Auto-start at Windows login (Task Scheduler, no UAC prompt)"   (S 100) $true
+$chkShortcut    = New-CheckRow $cardOpts "Create Desktop shortcut"                                       (S 130) $false
+$chkLaunch      = New-CheckRow $cardOpts "Launch ZeroHookHUD right after setup"                          (S 160) $true
 
 # Card 2: Alert Thresholds
-$cardThresh = New-Card 20 270 440 84
+$cardThreshY = $cardOptsY + $cardOptsH + (S 14)
+$cardThreshH = S 102
+$cardThresh = New-Card $pad $cardThreshY $cardW $cardThreshH
 $form.Controls.Add($cardThresh)
 
 $lblThresh = New-Object System.Windows.Forms.Label
@@ -166,31 +180,39 @@ $lblThresh.Text = "ALERT THRESHOLDS"
 $lblThresh.Font = $fSec
 $lblThresh.ForeColor = $cAccent
 $lblThresh.AutoSize = $true
-$lblThresh.Location = New-Object System.Drawing.Point(14, 12)
+$lblThresh.Location = New-Object System.Drawing.Point((S 16), (S 14))
 $cardThresh.Controls.Add($lblThresh)
 
 function New-NumField($parent, $label, $x, $min, $max, $val) {
     $l = New-Object System.Windows.Forms.Label
-    $l.Text = $label; $l.Font = $fSub; $l.ForeColor = $cMuted; $l.AutoSize = $true
-    $l.Location = New-Object System.Drawing.Point($x, 38)
+    $l.Text = $label
+    $l.Font = $fSub
+    $l.ForeColor = $cMuted
+    $l.AutoSize = $true
+    $l.Location = New-Object System.Drawing.Point($x, (S 38))
     $parent.Controls.Add($l)
 
     $n = New-Object System.Windows.Forms.NumericUpDown
     $n.Minimum = $min; $n.Maximum = $max; $n.Value = $val
-    $n.Font = $fBody; $n.BackColor = $cInputBg; $n.ForeColor = $cText
+    $n.Font = $fBody
+    $n.BackColor = $cInputBg
+    $n.ForeColor = $cText
     $n.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-    $n.Size = New-Object System.Drawing.Size(72, 24)
-    $n.Location = New-Object System.Drawing.Point($x, 54)
+    $n.Size = New-Object System.Drawing.Size((S 100), (S 26))
+    $n.Location = New-Object System.Drawing.Point($x, (S 60))
     $parent.Controls.Add($n)
     return $n
 }
 
-$numVramWarn = New-NumField $cardThresh "VRAM Warn (%)"     16  50  98 90
-$numVramCrit = New-NumField $cardThresh "VRAM Critical (%)" 160 55  99 95
-$numGpuTemp  = New-NumField $cardThresh "GPU Temp (°C)"     312 60 100 83
+$colStep = [int][math]::Floor(($cardW - (S 32)) / 3)
+$numVramWarn = New-NumField $cardThresh "VRAM Warn (%)"     (S 16)                    50  98 90
+$numVramCrit = New-NumField $cardThresh "VRAM Critical (%)" ((S 16) + $colStep)       55  99 95
+$numGpuTemp  = New-NumField $cardThresh "GPU Temp (°C)"     ((S 16) + ($colStep * 2)) 60 100 83
 
 # Card 3: Install Location
-$cardPath = New-Card 20 366 440 76
+$cardPathY = $cardThreshY + $cardThreshH + (S 14)
+$cardPathH = S 86
+$cardPath = New-Card $pad $cardPathY $cardW $cardPathH
 $form.Controls.Add($cardPath)
 
 $lblPath = New-Object System.Windows.Forms.Label
@@ -198,8 +220,12 @@ $lblPath.Text = "INSTALL LOCATION"
 $lblPath.Font = $fSec
 $lblPath.ForeColor = $cAccent
 $lblPath.AutoSize = $true
-$lblPath.Location = New-Object System.Drawing.Point(14, 12)
+$lblPath.Location = New-Object System.Drawing.Point((S 16), (S 14))
 $cardPath.Controls.Add($lblPath)
+
+$browseW = S 88
+$gapX    = S 10
+$txtW    = $cardW - (S 32) - $browseW - $gapX
 
 $txtPath = New-Object System.Windows.Forms.TextBox
 $txtPath.Text = Join-Path $env:LOCALAPPDATA 'ZeroHookHUD'
@@ -207,8 +233,8 @@ $txtPath.Font = $fBody
 $txtPath.BackColor = $cInputBg
 $txtPath.ForeColor = $cText
 $txtPath.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$txtPath.Size = New-Object System.Drawing.Size(330, 24)
-$txtPath.Location = New-Object System.Drawing.Point(16, 38)
+$txtPath.Size = New-Object System.Drawing.Size($txtW, (S 26))
+$txtPath.Location = New-Object System.Drawing.Point((S 16), (S 42))
 $cardPath.Controls.Add($txtPath)
 
 $btnBrowse = New-Object System.Windows.Forms.Button
@@ -218,8 +244,10 @@ $btnBrowse.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnBrowse.BackColor = $cBg
 $btnBrowse.ForeColor = $cText
 $btnBrowse.FlatAppearance.BorderColor = $cBorder
-$btnBrowse.Size = New-Object System.Drawing.Size(72, 24)
-$btnBrowse.Location = New-Object System.Drawing.Point(354, 38)
+$btnBrowse.FlatAppearance.MouseOverBackColor = $cBtnHov
+$btnBrowse.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnBrowse.Size = New-Object System.Drawing.Size($browseW, (S 26))
+$btnBrowse.Location = New-Object System.Drawing.Point(((S 16) + $txtW + $gapX), (S 42))
 $btnBrowse.Add_Click({
     $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
     $fbd.SelectedPath = $txtPath.Text
@@ -231,15 +259,19 @@ $btnBrowse.Add_Click({
 $cardPath.Controls.Add($btnBrowse)
 
 # Status line
+$statusY = $cardPathY + $cardPathH + (S 12)
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "Ready to install."
 $lblStatus.Font = $fSub
 $lblStatus.ForeColor = $cMuted
-$lblStatus.Size = New-Object System.Drawing.Size(440, 20)
-$lblStatus.Location = New-Object System.Drawing.Point(20, 448)
+$lblStatus.Size = New-Object System.Drawing.Size($cardW, (S 20))
+$lblStatus.Location = New-Object System.Drawing.Point($pad, $statusY)
 $form.Controls.Add($lblStatus)
 
 # Action Buttons
+$btnY = $statusY + (S 28)
+$btnH = S 36
+
 $btnUninstall = New-Object System.Windows.Forms.Button
 $btnUninstall.Text = "Uninstall"
 $btnUninstall.Font = $fBtn
@@ -247,20 +279,27 @@ $btnUninstall.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnUninstall.BackColor = $cDangerBg
 $btnUninstall.ForeColor = $cDangerFg
 $btnUninstall.FlatAppearance.BorderColor = $cDangerFg
-$btnUninstall.Size = New-Object System.Drawing.Size(110, 34)
-$btnUninstall.Location = New-Object System.Drawing.Point(20, 474)
+$btnUninstall.FlatAppearance.MouseOverBackColor = $cDangerHov
+$btnUninstall.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnUninstall.Size = New-Object System.Drawing.Size((S 116), $btnH)
+$btnUninstall.Location = New-Object System.Drawing.Point($pad, $btnY)
 $form.Controls.Add($btnUninstall)
 
+$btnInstallW = S 164
 $btnInstall = New-Object System.Windows.Forms.Button
 $btnInstall.Text = "Install / Apply"
 $btnInstall.Font = $fBtn
 $btnInstall.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnInstall.BackColor = $cAccentDk
+$btnInstall.BackColor = $cAccentBtn
 $btnInstall.ForeColor = [System.Drawing.Color]::White
 $btnInstall.FlatAppearance.BorderSize = 0
-$btnInstall.Size = New-Object System.Drawing.Size(150, 34)
-$btnInstall.Location = New-Object System.Drawing.Point(310, 474)
+$btnInstall.FlatAppearance.MouseOverBackColor = $cAccentHov
+$btnInstall.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnInstall.Size = New-Object System.Drawing.Size($btnInstallW, $btnH)
+$btnInstall.Location = New-Object System.Drawing.Point(($winW - $pad - $btnInstallW), $btnY)
 $form.Controls.Add($btnInstall)
+
+$form.ClientSize = New-Object System.Drawing.Size($winW, ($btnY + $btnH + (S 20)))
 
 function Stop-RunningHud {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
