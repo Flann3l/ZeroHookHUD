@@ -46,19 +46,28 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 
 ## Quick Start
 
-### Option 1: Setup GUI (Recommended)
-1. Download or clone this repository:
+### Option 1: Download Prebuilt Binary (Recommended)
+1. Download `ZeroHookHUD-v1.0.0-win64.zip` (or `ZeroHookHUD.exe` + `ZeroHookHUD-Setup.exe`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
+2. *(Optional)* Verify the download integrity against `SHA256SUMS.txt`:
    ```powershell
-   git clone https://github.com/Flann3l/ZeroHookHUD.git
+   Get-FileHash .\ZeroHookHUD.exe -Algorithm SHA256
    ```
-2. Double-click **`Install.bat`** (or right-click `Setup-ZeroHookHUD.ps1` -> *Run with PowerShell*).
-3. Check the options you want (FPS counter, alert-only vs. always-on stats, alert thresholds, Desktop shortcut, and **Auto-start at Windows login**), then click **Install / Apply**.
+3. Run **`ZeroHookHUD-Setup.exe`** to configure your options (FPS counter, alert-only vs. always-on stats, thresholds, Desktop shortcut, and **Auto-start at Windows login**).
 4. Right-click the tray icon -> **Preview Alerts (5s)** to test the overlay immediately.
 
-*(You can re-run `Install.bat` anytime to change settings or cleanly **Uninstall**.)*
+*(Re-run `ZeroHookHUD-Setup.exe` anytime to change settings or cleanly **Uninstall**.)*
 
-### Option 2: Run Directly (No Install)
-Open **PowerShell as Administrator** and run:
+### Option 2: Build From Source (Zero SDKs Needed)
+Uses Windows 10/11's built-in 64-bit C# compiler (`csc.exe`)—no Visual Studio or .NET SDK download required:
+```powershell
+git clone https://github.com/Flann3l/ZeroHookHUD.git
+cd ZeroHookHUD
+.\build.ps1
+```
+Compiled binaries and `SHA256SUMS.txt` are output to `dist\`.
+
+### Option 3: Run Standalone Script (No Compile)
+Double-click `Install.bat` or run `ZeroHookHUD.ps1` directly in an Administrator PowerShell:
 ```powershell
 powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\ZeroHookHUD.ps1
 ```
