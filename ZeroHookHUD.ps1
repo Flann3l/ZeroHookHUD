@@ -178,6 +178,59 @@ public class EtwFpsTracker : IDisposable {
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
 
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+    private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    private static string GetProcessNameNoHandle(uint pid) {
+        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == IntPtr.Zero || snap == INVALID_HANDLE_VALUE) return null;
+        try {
+            var pe = new PROCESSENTRY32W();
+            pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+            if (Process32FirstW(snap, ref pe)) {
+                do {
+                    if (pe.th32ProcessID == pid) {
+                        string exe = pe.szExeFile ?? "";
+                        if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+                            exe = exe.Substring(0, exe.Length - 4);
+                        }
+                        return exe;
+                    }
+                } while (Process32NextW(snap, ref pe));
+            }
+        } finally {
+            CloseHandle(snap);
+        }
+        return null;
+    }
+
     private static readonly HashSet<string> NonGameProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "explorer", "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
         "discord", "steam", "steamwebhelper", "epicgameslauncher", "launcher",
@@ -344,18 +397,15 @@ public class EtwFpsTracker : IDisposable {
         GetWindowThreadProcessId(hwnd, out fgPid);
         if (fgPid == 0) return 0;
 
-        // Check if foreground process is a known non-game desktop/browser/launcher app (cached per PID)
+        // Check if foreground process is a known non-game desktop/browser/launcher app (cached per PID, zero OpenProcess handle)
         if (fgPid != _cachedFgPid) {
             _cachedFgPid = fgPid;
-            _cachedFgIsNonGame = true;
-            try {
-                using (var proc = Process.GetProcessById((int)fgPid)) {
-                    _cachedFgIsNonGame = NonGameProcesses.Contains(proc.ProcessName);
-                }
-            } catch {
+            string procName = GetProcessNameNoHandle(fgPid);
+            if (string.IsNullOrEmpty(procName)) {
                 _cachedFgPid = 0;
                 return 0;
             }
+            _cachedFgIsNonGame = NonGameProcesses.Contains(procName);
         }
         if (_cachedFgIsNonGame) return 0;
 
@@ -548,6 +598,7 @@ public class HudOverlayForm : Form {
     private float _dpiScale = 1.0f;
     private List<AlertLine> _lines = new List<AlertLine>();
     private string _lastSignature = "";
+    private int _lastW, _lastH, _lastX, _lastY;
     private Font _font;
     private Font _unitFont;
     private int RowHeight = 26;
@@ -668,14 +719,17 @@ public class HudOverlayForm : Form {
             var _ = this.Handle;
         }
 
-        if (changed || !this.Visible || this.Width != pillW || this.Height != totalH || this.Left != targetLoc.X || this.Top != targetLoc.Y) {
+        bool geomChanged = (_lastW != pillW || _lastH != totalH || _lastX != targetLoc.X || _lastY != targetLoc.Y);
+
+        if (changed || !this.Visible || geomChanged) {
             RenderLayered(pillW, totalH, targetLoc);
+            _lastW = pillW; _lastH = totalH; _lastX = targetLoc.X; _lastY = targetLoc.Y;
         }
 
         if (!this.Visible) {
             this.Show();
             SetWindowPos(this.Handle, HWND_TOPMOST, targetLoc.X, targetLoc.Y, pillW, totalH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        } else {
+        } else if (geomChanged) {
             SetWindowPos(this.Handle, HWND_TOPMOST, targetLoc.X, targetLoc.Y, pillW, totalH, SWP_NOACTIVATE);
         }
     }

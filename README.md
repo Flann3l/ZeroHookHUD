@@ -87,6 +87,16 @@ $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interac
 Register-ScheduledTask -TaskName "ZeroHookHUD" -Action $action -Trigger $trigger -Principal $principal -Force
 ```
 
+## Anti-Cheat Compatibility
+
+ZeroHookHUD is designed from the ground up to be **anti-cheat friendly**:
+- **Zero DLL injection** and **zero graphics API hooks** (no DX/Vulkan/OpenGL Present hooks).
+- **Zero game process handles** (`CreateToolhelp32Snapshot` is used instead of `OpenProcess`, and no memory is ever read or written).
+- **No kernel drivers** — uses only standard Windows ETW (`DxgKrnl::Present`, identical to Intel PresentMon), PerfMon, and NVIDIA's signed `nvml.dll`.
+- **No anti-capture tricks** — renders as a tiny corner pill without `WDA_EXCLUDEFROMCAPTURE` or tight `SetWindowPos` loops.
+
+> **Note:** As with any third-party external overlay (including RTSS, PresentMon, or HWiNFO overlays), strict kernel-level anti-cheats such as Riot Vanguard or FACEIT Anti-Cheat may still inspect topmost layered windows from unsigned processes. Use at your own discretion in competitive titles with strict kernel anti-cheats.
+
 ## License
 
 [MIT](LICENSE)
