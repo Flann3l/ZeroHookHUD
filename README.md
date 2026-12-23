@@ -1,0 +1,86 @@
+# ZeroHookHUD
+
+Anti-cheat-safe, zero-injection Windows FPS counter & alert-only hardware watchdog. Stays minimal until VRAM spill, GPU/CPU throttling, or RAM paging actually happens.
+
+---
+
+## Overview
+
+Most gaming overlays clutter your screen with a constant wall of stats—or inject DLLs into games that can clash with strict anti-cheats. **ZeroHookHUD** is a lightweight, single-file PowerShell + C# HUD that:
+
+- Runs as a sleek, translucent **FPS pill** in the top-right corner (auto-hides on the desktop; only appears when a game is in focus).
+- Expands **horizontally on the same bar** only when a real performance bottleneck occurs.
+- Uses **zero DLL injection** and ~0 MB VRAM.
+
+## Key Features
+
+- **Zero DLL Injection (Anti-Cheat Safe):** Measures FPS using real-time Windows kernel ETW (`DxgKrnl::Present`), working across DX9, DX10, DX11, DX12, Vulkan, and OpenGL.
+- **Alert-Only Hardware Watchdog:** Normal 100% GPU or high CPU load never triggers alerts. Compact inline pills appear next to FPS only when degradation is detected:
+  - **VRAM Saturation & Spill:** Polls NVIDIA NVML + Windows GPU Process Memory to catch high VRAM usage and dedicated memory eviction to system RAM.
+  - **GPU Thermal & Power-Brake Throttling:** Reads NVML thermal (`SW`/`HW`) and hardware power-brake throttle flags directly.
+  - **CPU Throttling & Contention:** Flags sustained clock drops below base frequency under load and severe thread queue starvation.
+  - **RAM Pressure / Paging:** Alerts when system memory is nearly exhausted or paging.
+- **Translucent Glass HUD:** Per-pixel alpha-blended (`UpdateLayeredWindow`), click-through, DPI-aware, and non-activating.
+- **System Tray Controls:** Toggle FPS visibility, switch between alert-only and always-visible stats, or trigger a 5-second **Preview Alerts** demo from the tray icon.
+
+## Alert Reference
+
+| Badge | Color | Meaning |
+| :--- | :--- | :--- |
+| `VRM 91%` | Amber | VRAM usage ≥ 90% |
+| `VRM 96%` | Red | VRAM usage ≥ 95% or < 700 MB free |
+| `VRM 98% SPILL` | Red | Dedicated VRAM actively evicting to system RAM (≥ 100 MB) |
+| `GPU 84°C` | Amber | GPU temperature ≥ 83 °C |
+| `GPU 87°C THROT` | Red | NVML SW/HW thermal throttling active |
+| `GPU PWR BRAKE` | Red | NVML hardware power-brake throttling active |
+| `CPU THROT 82%` | Red | CPU frequency < 88% of base while load ≥ 60% for ≥ 4s |
+| `CPU QUEUE 28` | Amber | Processor queue length ≥ 1.5× logical cores for ≥ 6s |
+| `RAM 91%` | Amber | System RAM ≥ 90% or < 3 GB free |
+| `RAM 96% PAGE` | Red | System RAM ≥ 94% or < 2 GB free |
+
+## Requirements
+
+- **OS:** Windows 10 / 11 (64-bit)
+- **GPU:** NVIDIA GPU with standard drivers (`nvml.dll` included with NVIDIA drivers)
+- **Privileges:** Administrator rights (required by Windows to subscribe to real-time kernel ETW `DxgKrnl` Present events)
+
+## Quick Start
+
+1. Download `ZeroHookHUD.ps1` (or clone this repo):
+   ```powershell
+   git clone https://github.com/Flann3l/ZeroHookHUD.git
+   cd ZeroHookHUD
+   ```
+2. Open **PowerShell as Administrator** and run:
+   ```powershell
+   powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\ZeroHookHUD.ps1
+   ```
+3. Look for the tray icon in your system tray -> right-click -> **Preview Alerts (5s)** to test the overlay immediately.
+
+### Optional Parameters
+
+```powershell
+# Always show compact VRAM/GPU/RAM stats alongside FPS
+.\ZeroHookHUD.ps1 -ShowStatsAlways
+
+# Hide FPS counter (show hardware degradation alerts only)
+.\ZeroHookHUD.ps1 -HideFps
+
+# Customize thresholds
+.\ZeroHookHUD.ps1 -WarnVramPct 88 -CritVramPct 95 -GpuTempWarnC 80
+```
+
+### Auto-Start on Login (Optional)
+
+Run this once in an **Administrator PowerShell** (adjust the script path if needed):
+
+```powershell
+$action   = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PWD\ZeroHookHUD.ps1`""
+$trigger  = New-ScheduledTaskTrigger -AtLogOn
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+Register-ScheduledTask -TaskName "ZeroHookHUD" -Action $action -Trigger $trigger -Principal $principal -Force
+```
+
+## License
+
+[MIT](LICENSE)
