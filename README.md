@@ -46,16 +46,16 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 
 ## Quick Start
 
-### Option 1: Download Prebuilt Binary (Recommended)
-1. Download `ZeroHookHUD-v1.0.0-win64.zip` (or `ZeroHookHUD.exe` + `ZeroHookHUD-Setup.exe`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
+### Option 1: Download Single Executable (Recommended)
+1. Download **`ZeroHookHUD.exe`** (or `ZeroHookHUD-v1.0.0-win64.zip`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
 2. *(Optional)* Verify the download integrity against `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash .\ZeroHookHUD.exe -Algorithm SHA256
    ```
-3. Run **`ZeroHookHUD-Setup.exe`** to configure your options (FPS counter, alert-only vs. always-on stats, thresholds, Desktop shortcut, and **Auto-start at Windows login**).
-4. Right-click the tray icon -> **Preview Alerts (5s)** to test the overlay immediately.
-
-*(Re-run `ZeroHookHUD-Setup.exe` anytime to change settings or cleanly **Uninstall**.)*
+3. Run **`ZeroHookHUD.exe`**:
+   - Opens the dark-mode **Settings** window where you can configure FPS visibility, alert-only vs. always-on stats, VRAM/GPU thresholds, **Auto-start at Windows login**, Desktop shortcut, and click **Preview (5s)** live.
+   - Closing the window minimizes it quietly to your system tray.
+   - Double-click the tray icon (or right-click -> **Settings...**, or launch `ZeroHookHUD.exe` again) anytime to reopen the GUI.
 
 ### Option 2: Build From Source (Zero SDKs Needed)
 Uses Windows 10/11's built-in 64-bit C# compiler (`csc.exe`)—no Visual Studio or .NET SDK download required:
@@ -64,10 +64,10 @@ git clone https://github.com/Flann3l/ZeroHookHUD.git
 cd ZeroHookHUD
 .\build.ps1
 ```
-Compiled binaries and `SHA256SUMS.txt` are output to `dist\`.
+`ZeroHookHUD.exe`, the release ZIP, and `SHA256SUMS.txt` are output to `dist\`.
 
-### Option 3: Run Standalone Script (No Compile)
-Double-click `Install.bat` or run `ZeroHookHUD.ps1` directly in an Administrator PowerShell:
+### Option 3: Run Standalone PowerShell Script (No Compile)
+Run `ZeroHookHUD.ps1` directly in an Administrator PowerShell:
 ```powershell
 powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\ZeroHookHUD.ps1
 ```

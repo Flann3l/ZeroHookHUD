@@ -9,6 +9,9 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -19,6 +22,66 @@ using System.Windows.Forms;
 [assembly: AssemblyFileVersion("1.0.0.0")]
 
 namespace ZeroHookHUD {
+    public class AppSettings {
+        public static readonly string InstallDir   = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZeroHookHUD");
+        public static readonly string SettingsPath = Path.Combine(InstallDir, "settings.ini");
+        public static readonly string InstalledExe = Path.Combine(InstallDir, "ZeroHookHUD.exe");
+        public static readonly string DesktopLnk   = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "ZeroHookHUD.lnk");
+        public const string TaskName = "ZeroHookHUD";
+
+        public bool ShowFps         = true;
+        public bool ShowStatsAlways = false;
+        public int  WarnVramPct     = 90;
+        public int  CritVramPct     = 95;
+        public int  SpillEvictMB    = 100;
+        public int  GpuTempWarnC    = 83;
+        public bool IsFirstRun      = false;
+
+        public static AppSettings Load() {
+            var s = new AppSettings();
+            if (!File.Exists(SettingsPath)) {
+                s.IsFirstRun = true;
+                return s;
+            }
+            try {
+                foreach (string rawLine in File.ReadAllLines(SettingsPath)) {
+                    string line = rawLine.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    bool b; int n;
+                    if (k.Equals("ShowFps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowFps = b;
+                    else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
+                    else if (k.Equals("WarnVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.WarnVramPct = Clamp(n, 50, 98);
+                    else if (k.Equals("CritVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.CritVramPct = Clamp(n, 55, 99);
+                    else if (k.Equals("SpillEvictMB", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.SpillEvictMB = Clamp(n, 20, 2048);
+                    else if (k.Equals("GpuTempWarnC", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.GpuTempWarnC = Clamp(n, 60, 100);
+                }
+            } catch {}
+            return s;
+        }
+
+        public void Save() {
+            Directory.CreateDirectory(InstallDir);
+            var sb = new StringBuilder();
+            sb.AppendLine("# ZeroHookHUD Settings");
+            sb.AppendLine("ShowFps=" + ShowFps);
+            sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
+            sb.AppendLine("WarnVramPct=" + WarnVramPct);
+            sb.AppendLine("CritVramPct=" + CritVramPct);
+            sb.AppendLine("SpillEvictMB=" + SpillEvictMB);
+            sb.AppendLine("GpuTempWarnC=" + GpuTempWarnC);
+            File.WriteAllText(SettingsPath, sb.ToString(), Encoding.UTF8);
+            IsFirstRun = false;
+        }
+
+        private static int Clamp(int v, int min, int max) {
+            return (v < min) ? min : ((v > max) ? max : v);
+        }
+    }
+
     public static class HardwareNative {
         [StructLayout(LayoutKind.Sequential)]
         public struct nvmlMemory_t {
@@ -53,6 +116,17 @@ namespace ZeroHookHUD {
 
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        public static void EnableDarkTitleBar(IntPtr hwnd) {
+            try {
+                int dark = 1;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
+                DwmSetWindowAttribute(hwnd, 19, ref dark, 4);
+            } catch {}
+        }
 
         public static bool GetSystemMemory(out uint pctUsed, out double usedGB, out double totalGB, out double availGB) {
             var ms = new MEMORYSTATUSEX();
@@ -205,7 +279,7 @@ namespace ZeroHookHUD {
             "nvidia app", "nvidia overlay", "nvcontainer", "fancontrol", "aida64",
             "openrgb", "applemusic", "spotify", "vlc", "msedgewebview2", "agy",
             "notepad", "notepad++", "mspaint", "snippingtool", "systemsettings",
-            "lockapp", "logonui", "zerohookhud", "zerohookhud-setup"
+            "lockapp", "logonui", "zerohookhud"
         };
 
         private readonly object _lock = new object();
@@ -493,20 +567,11 @@ namespace ZeroHookHUD {
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_SHOWWINDOW = 0x0040;
 
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-
-        [DllImport("user32.dll")]
-        private static extern int GetSystemMetrics(int nIndex);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetDpiForSystem();
-
-        [DllImport("user32.dll")]
-        private static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int x, y; public POINT(int x, int y) { this.x = x; this.y = y; } }
@@ -858,8 +923,404 @@ namespace ZeroHookHUD {
         }
     }
 
+    internal static class SystemIntegration {
+        public static int RunHidden(string exe, string args) {
+            var psi = new ProcessStartInfo(exe, args) {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (var p = Process.Start(psi)) {
+                p.WaitForExit(15000);
+                return p.ExitCode;
+            }
+        }
+
+        public static bool IsAutoStartEnabled() {
+            try {
+                return RunHidden("schtasks.exe", string.Format("/Query /TN \"{0}\"", AppSettings.TaskName)) == 0;
+            } catch { return false; }
+        }
+
+        public static void SetAutoStart(bool enable) {
+            if (!enable) {
+                RunHidden("schtasks.exe", string.Format("/Delete /TN \"{0}\" /F", AppSettings.TaskName));
+                return;
+            }
+
+            // Copy current EXE to %LOCALAPPDATA%\ZeroHookHUD\ZeroHookHUD.exe so task never breaks if user deletes Downloads
+            string currentExe = Assembly.GetExecutingAssembly().Location;
+            Directory.CreateDirectory(AppSettings.InstallDir);
+            if (!string.Equals(Path.GetFullPath(currentExe), Path.GetFullPath(AppSettings.InstalledExe), StringComparison.OrdinalIgnoreCase)) {
+                File.Copy(currentExe, AppSettings.InstalledExe, true);
+            }
+
+            string userId = WindowsIdentity.GetCurrent().Name;
+            string xml = string.Format(
+@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{0}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id=""Author"">
+      <UserId>{0}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context=""Author"">
+    <Exec>
+      <Command>{1}</Command>
+      <Arguments>--tray</Arguments>
+    </Exec>
+  </Actions>
+</Task>",
+                SecurityElement.Escape(userId),
+                SecurityElement.Escape(AppSettings.InstalledExe)
+            );
+
+            string tmpXml = Path.Combine(Path.GetTempPath(), "ZeroHookHUD_task.xml");
+            File.WriteAllText(tmpXml, xml, Encoding.Unicode);
+            try {
+                int code = RunHidden("schtasks.exe", string.Format("/Create /TN \"{0}\" /XML \"{1}\" /F", AppSettings.TaskName, tmpXml));
+                if (code != 0) throw new Exception("schtasks exited with code " + code);
+            } finally {
+                try { File.Delete(tmpXml); } catch {}
+            }
+        }
+
+        public static void SetDesktopShortcut(bool enable, bool useTask) {
+            if (!enable) {
+                if (File.Exists(AppSettings.DesktopLnk)) File.Delete(AppSettings.DesktopLnk);
+                return;
+            }
+            string targetExe = File.Exists(AppSettings.InstalledExe) ? AppSettings.InstalledExe : Assembly.GetExecutingAssembly().Location;
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            dynamic shell = Activator.CreateInstance(shellType);
+            dynamic sc = shell.CreateShortcut(AppSettings.DesktopLnk);
+            if (useTask) {
+                sc.TargetPath = "schtasks.exe";
+                sc.Arguments = string.Format("/Run /TN \"{0}\"", AppSettings.TaskName);
+            } else {
+                sc.TargetPath = targetExe;
+                sc.Arguments = "";
+            }
+            sc.WorkingDirectory = Path.GetDirectoryName(targetExe);
+            sc.Description = "ZeroHookHUD Settings & Overlay";
+            sc.Save();
+        }
+    }
+
+    internal class SettingsForm : Form {
+        private readonly double _dpiScale = 1.0;
+        private readonly AppSettings _settings;
+        private readonly Action _onSettingsApplied;
+        private readonly Action _onPreview;
+        private readonly Action _onUninstallExit;
+
+        private readonly Color _cBg        = Color.FromArgb(18, 21, 27);
+        private readonly Color _cCard      = Color.FromArgb(25, 29, 38);
+        private readonly Color _cBorder    = Color.FromArgb(44, 51, 66);
+        private readonly Color _cInputBg   = Color.FromArgb(15, 18, 24);
+        private readonly Color _cText      = Color.FromArgb(232, 236, 242);
+        private readonly Color _cMuted     = Color.FromArgb(148, 160, 180);
+        private readonly Color _cAccent    = Color.FromArgb(52, 199, 132);
+        private readonly Color _cAccentBtn = Color.FromArgb(34, 158, 104);
+        private readonly Color _cAccentHov = Color.FromArgb(42, 178, 118);
+        private readonly Color _cDangerBg  = Color.FromArgb(44, 22, 26);
+        private readonly Color _cDangerHov = Color.FromArgb(62, 28, 34);
+        private readonly Color _cDangerFg  = Color.FromArgb(242, 112, 112);
+        private readonly Color _cBtnHov    = Color.FromArgb(36, 42, 54);
+
+        private readonly Font _fTitle = new Font("Segoe UI Semibold", 15f, FontStyle.Regular);
+        private readonly Font _fSub   = new Font("Segoe UI", 9f, FontStyle.Regular);
+        private readonly Font _fSec   = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular);
+        private readonly Font _fBody  = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.5f, FontStyle.Regular);
+
+        private CheckBox _chkShowFps;
+        private CheckBox _chkAlwaysStats;
+        private CheckBox _chkAutoStart;
+        private CheckBox _chkShortcut;
+        private NumericUpDown _numVramWarn;
+        private NumericUpDown _numVramCrit;
+        private NumericUpDown _numGpuTemp;
+        private Label _lblStatus;
+
+        private int S(double v) { return (int)Math.Round(v * _dpiScale); }
+
+        public SettingsForm(AppSettings settings, Action onSettingsApplied, Action onPreview, Action onUninstallExit) {
+            _settings = settings;
+            _onSettingsApplied = onSettingsApplied;
+            _onPreview = onPreview;
+            _onUninstallExit = onUninstallExit;
+
+            try {
+                uint dpi = HudOverlayForm.GetDpiForSystem();
+                if (dpi >= 96 && dpi <= 288) _dpiScale = dpi / 96.0;
+            } catch {}
+
+            int winW  = S(560);
+            int pad   = S(22);
+            int cardW = winW - (pad * 2);
+
+            this.Text = "ZeroHookHUD";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.BackColor = _cBg;
+            this.ForeColor = _cText;
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
+            this.FormClosing += (s, e) => {
+                if (e.CloseReason == CloseReason.UserClosing) {
+                    e.Cancel = true;
+                    this.Hide();
+                }
+            };
+
+            this.Controls.Add(new Label {
+                Text = "ZeroHookHUD",
+                Font = _fTitle,
+                ForeColor = _cText,
+                AutoSize = true,
+                Location = new Point(pad, S(16))
+            });
+
+            this.Controls.Add(new Label {
+                Text = "Zero-injection ETW FPS counter & alert-only hardware watchdog",
+                Font = _fSub,
+                ForeColor = _cMuted,
+                AutoSize = true,
+                Location = new Point(pad + S(2), S(48))
+            });
+
+            // Card 1: Overlay & Startup
+            int cardOptsY = S(80);
+            int cardOptsH = S(168);
+            var cardOpts = NewCard(pad, cardOptsY, cardW, cardOptsH);
+            this.Controls.Add(cardOpts);
+            AddSectionHeader(cardOpts, "OVERLAY & STARTUP");
+
+            _chkShowFps     = AddCheckRow(cardOpts, "Show FPS counter while a game is in focus",                    S(40),  _settings.ShowFps);
+            _chkAlwaysStats = AddCheckRow(cardOpts, "Always show compact VRAM / GPU / RAM stats (off = alert-only)", S(70),  _settings.ShowStatsAlways);
+            _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(100), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
+            _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(130), File.Exists(AppSettings.DesktopLnk));
+
+            // Card 2: Thresholds
+            int cardThreshY = cardOptsY + cardOptsH + S(14);
+            int cardThreshH = S(102);
+            var cardThresh = NewCard(pad, cardThreshY, cardW, cardThreshH);
+            this.Controls.Add(cardThresh);
+            AddSectionHeader(cardThresh, "ALERT THRESHOLDS");
+
+            int colStep = (cardW - S(32)) / 3;
+            _numVramWarn = AddNumField(cardThresh, "VRAM Warn (%)",      S(16),               50,  98, _settings.WarnVramPct);
+            _numVramCrit = AddNumField(cardThresh, "VRAM Critical (%)",  S(16) + colStep,     55,  99, _settings.CritVramPct);
+            _numGpuTemp  = AddNumField(cardThresh, "GPU Temp (\u00B0C)", S(16) + colStep * 2, 60, 100, _settings.GpuTempWarnC);
+
+            // Status line
+            int statusY = cardThreshY + cardThreshH + S(12);
+            _lblStatus = new Label {
+                Text = "Running in system tray. Changes apply live.",
+                Font = _fSub,
+                ForeColor = _cMuted,
+                Size = new Size(cardW, S(20)),
+                Location = new Point(pad, statusY)
+            };
+            this.Controls.Add(_lblStatus);
+
+            // Buttons
+            int btnY = statusY + S(28);
+            int btnH = S(36);
+
+            var btnUninstall = new Button {
+                Text = "Uninstall",
+                Font = _fBtn,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _cDangerBg,
+                ForeColor = _cDangerFg,
+                Cursor = Cursors.Hand,
+                Size = new Size(S(104), btnH),
+                Location = new Point(pad, btnY)
+            };
+            btnUninstall.FlatAppearance.BorderColor = _cDangerFg;
+            btnUninstall.FlatAppearance.MouseOverBackColor = _cDangerHov;
+            btnUninstall.Click += OnUninstallClick;
+            this.Controls.Add(btnUninstall);
+
+            int btnApplyW   = S(146);
+            int btnPreviewW = S(124);
+            int btnGap      = S(10);
+
+            var btnPreview = new Button {
+                Text = "Preview (5s)",
+                Font = _fBtn,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _cCard,
+                ForeColor = _cText,
+                Cursor = Cursors.Hand,
+                Size = new Size(btnPreviewW, btnH),
+                Location = new Point(winW - pad - btnApplyW - btnGap - btnPreviewW, btnY)
+            };
+            btnPreview.FlatAppearance.BorderColor = _cBorder;
+            btnPreview.FlatAppearance.MouseOverBackColor = _cBtnHov;
+            btnPreview.Click += (s, e) => _onPreview();
+            this.Controls.Add(btnPreview);
+
+            var btnApply = new Button {
+                Text = "Save & Apply",
+                Font = _fBtn,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _cAccentBtn,
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand,
+                Size = new Size(btnApplyW, btnH),
+                Location = new Point(winW - pad - btnApplyW, btnY)
+            };
+            btnApply.FlatAppearance.BorderSize = 0;
+            btnApply.FlatAppearance.MouseOverBackColor = _cAccentHov;
+            btnApply.Click += OnSaveApplyClick;
+            this.Controls.Add(btnApply);
+
+            this.ClientSize = new Size(winW, btnY + btnH + S(20));
+        }
+
+        public void SyncFromSettings() {
+            _chkShowFps.Checked     = _settings.ShowFps;
+            _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
+            _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
+            _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
+            _numVramWarn.Value      = _settings.WarnVramPct;
+            _numVramCrit.Value      = _settings.CritVramPct;
+            _numGpuTemp.Value       = _settings.GpuTempWarnC;
+        }
+
+        private void OnSaveApplyClick(object sender, EventArgs e) {
+            try {
+                int vWarn = (int)_numVramWarn.Value;
+                int vCrit = (int)_numVramCrit.Value;
+                if (vCrit <= vWarn) {
+                    vCrit = Math.Min(99, vWarn + 2);
+                    _numVramCrit.Value = vCrit;
+                }
+
+                _settings.ShowFps         = _chkShowFps.Checked;
+                _settings.ShowStatsAlways = _chkAlwaysStats.Checked;
+                _settings.WarnVramPct     = vWarn;
+                _settings.CritVramPct     = vCrit;
+                _settings.GpuTempWarnC    = (int)_numGpuTemp.Value;
+                _settings.Save();
+
+                SystemIntegration.SetAutoStart(_chkAutoStart.Checked);
+                SystemIntegration.SetDesktopShortcut(_chkShortcut.Checked, _chkAutoStart.Checked);
+
+                _onSettingsApplied();
+
+                _lblStatus.ForeColor = _cAccent;
+                _lblStatus.Text = "Saved & applied! Close this window anytime to keep running in the tray.";
+            } catch (Exception ex) {
+                _lblStatus.ForeColor = _cDangerFg;
+                _lblStatus.Text = "Error: " + ex.Message;
+            }
+        }
+
+        private void OnUninstallClick(object sender, EventArgs e) {
+            if (MessageBox.Show("Remove auto-start, Desktop shortcut, saved settings, and exit ZeroHookHUD?", "Uninstall ZeroHookHUD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) {
+                return;
+            }
+            try {
+                SystemIntegration.SetAutoStart(false);
+                SystemIntegration.SetDesktopShortcut(false, false);
+                if (File.Exists(AppSettings.SettingsPath)) File.Delete(AppSettings.SettingsPath);
+                MessageBox.Show("ZeroHookHUD auto-start and settings have been removed. Exiting now.", "ZeroHookHUD Uninstalled", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _onUninstallExit();
+            } catch (Exception ex) {
+                _lblStatus.ForeColor = _cDangerFg;
+                _lblStatus.Text = "Uninstall error: " + ex.Message;
+            }
+        }
+
+        private Panel NewCard(int x, int y, int w, int h) {
+            var p = new Panel { Location = new Point(x, y), Size = new Size(w, h), BackColor = _cCard };
+            p.Paint += (s, e) => {
+                using (var pen = new Pen(_cBorder, 1f)) {
+                    e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
+                }
+            };
+            return p;
+        }
+
+        private void AddSectionHeader(Panel parent, string text) {
+            parent.Controls.Add(new Label {
+                Text = text,
+                Font = _fSec,
+                ForeColor = _cAccent,
+                AutoSize = true,
+                Location = new Point(S(16), S(14))
+            });
+        }
+
+        private CheckBox AddCheckRow(Panel parent, string text, int y, bool isChecked) {
+            var cb = new CheckBox {
+                Text = text,
+                Font = _fBody,
+                ForeColor = _cText,
+                Checked = isChecked,
+                AutoSize = false,
+                Size = new Size(parent.Width - S(32), S(24)),
+                Location = new Point(S(16), y),
+                Cursor = Cursors.Hand
+            };
+            parent.Controls.Add(cb);
+            return cb;
+        }
+
+        private NumericUpDown AddNumField(Panel parent, string label, int x, int min, int max, int val) {
+            parent.Controls.Add(new Label {
+                Text = label,
+                Font = _fSub,
+                ForeColor = _cMuted,
+                AutoSize = true,
+                Location = new Point(x, S(38))
+            });
+            var n = new NumericUpDown {
+                Minimum = min,
+                Maximum = max,
+                Value = val,
+                Font = _fBody,
+                BackColor = _cInputBg,
+                ForeColor = _cText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Size = new Size(S(100), S(26)),
+                Location = new Point(x, S(60))
+            };
+            parent.Controls.Add(n);
+            return n;
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _fTitle.Dispose(); _fSub.Dispose(); _fSec.Dispose(); _fBody.Dispose(); _fBtn.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal static class Program {
         private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "ZeroHookHUD_error.log");
+        private const string ShowSettingsEventName = "Local\\ZeroHookHUD_ShowSettings";
 
         private static readonly Color ColRedAccent   = Color.FromArgb(235, 242, 112, 112);
         private static readonly Color ColRedBg       = Color.FromArgb(168, 28, 14, 16);
@@ -876,33 +1337,42 @@ namespace ZeroHookHUD {
 
         [STAThread]
         static int Main(string[] args) {
-            bool showStatsAlways = false;
-            bool hideFps = false;
-            int warnVramPct = 90;
-            int critVramPct = 95;
-            int spillEvictMB = 100;
-            int gpuTempWarnC = 83;
+            bool startInTrayOnly = false;
+            bool forceOpenSettings = false;
 
+            var settings = AppSettings.Load();
             for (int i = 0; i < args.Length; i++) {
                 string a = args[i].Trim();
-                if (a.Equals("-ShowStatsAlways", StringComparison.OrdinalIgnoreCase) || a.Equals("--show-stats", StringComparison.OrdinalIgnoreCase)) {
-                    showStatsAlways = true;
+                if (a.Equals("--tray", StringComparison.OrdinalIgnoreCase) || a.Equals("-Tray", StringComparison.OrdinalIgnoreCase)) {
+                    startInTrayOnly = true;
+                } else if (a.Equals("--settings", StringComparison.OrdinalIgnoreCase) || a.Equals("-Settings", StringComparison.OrdinalIgnoreCase)) {
+                    forceOpenSettings = true;
+                } else if (a.Equals("-ShowStatsAlways", StringComparison.OrdinalIgnoreCase) || a.Equals("--show-stats", StringComparison.OrdinalIgnoreCase)) {
+                    settings.ShowStatsAlways = true;
                 } else if (a.Equals("-HideFps", StringComparison.OrdinalIgnoreCase) || a.Equals("--hide-fps", StringComparison.OrdinalIgnoreCase)) {
-                    hideFps = true;
+                    settings.ShowFps = false;
                 } else if ((a.Equals("-WarnVramPct", StringComparison.OrdinalIgnoreCase) || a.Equals("--warn-vram", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
-                    int.TryParse(args[++i], out warnVramPct);
+                    int.TryParse(args[++i], out settings.WarnVramPct);
                 } else if ((a.Equals("-CritVramPct", StringComparison.OrdinalIgnoreCase) || a.Equals("--crit-vram", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
-                    int.TryParse(args[++i], out critVramPct);
+                    int.TryParse(args[++i], out settings.CritVramPct);
                 } else if ((a.Equals("-SpillEvictMB", StringComparison.OrdinalIgnoreCase) || a.Equals("--spill-mb", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
-                    int.TryParse(args[++i], out spillEvictMB);
+                    int.TryParse(args[++i], out settings.SpillEvictMB);
                 } else if ((a.Equals("-GpuTempWarnC", StringComparison.OrdinalIgnoreCase) || a.Equals("--gpu-temp", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
-                    int.TryParse(args[++i], out gpuTempWarnC);
+                    int.TryParse(args[++i], out settings.GpuTempWarnC);
                 }
             }
 
             bool createdNew;
             using (var mutex = new Mutex(true, "Local\\ZeroHookHUD_Overlay", out createdNew)) {
-                if (!createdNew) return 0;
+                if (!createdNew) {
+                    // Already running: signal the active instance to pop open its Settings window!
+                    try {
+                        using (var ev = EventWaitHandle.OpenExisting(ShowSettingsEventName)) {
+                            ev.Set();
+                        }
+                    } catch {}
+                    return 0;
+                }
 
                 int nvmlErr;
                 try {
@@ -923,14 +1393,15 @@ namespace ZeroHookHUD {
 
                 HudOverlayForm.EnablePerMonitorDpi();
                 Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
 
+                using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName))
                 using (var fpsTracker = new EtwFpsTracker())
                 using (var cpuMon = new CpuMonitor())
                 using (var overlay = new HudOverlayForm())
                 using (var tray = new NotifyIcon())
                 using (var menu = new ContextMenuStrip())
                 using (var timer = new System.Windows.Forms.Timer()) {
-                    bool showFps = !hideFps;
                     bool vramAlerting = false;
                     DateTime testUntil = DateTime.MinValue;
                     DateTime lastEvictCheck = DateTime.MinValue;
@@ -942,24 +1413,9 @@ namespace ZeroHookHUD {
                     AlertLine cachedStatsLine = null;
                     string lastTipSummary = "";
 
-                    tray.Icon = SystemIcons.Information;
-                    tray.Text = "ZeroHookHUD: starting...";
-                    tray.Visible = true;
+                    SettingsForm settingsForm = null;
 
-                    var itemFps = new ToolStripMenuItem(showFps ? "FPS Counter: Shown (click to hide)" : "FPS Counter: Hidden (click to show)");
-                    itemFps.Click += (s, e) => {
-                        showFps = !showFps;
-                        itemFps.Text = showFps ? "FPS Counter: Shown (click to hide)" : "FPS Counter: Hidden (click to show)";
-                    };
-
-                    var itemMode = new ToolStripMenuItem(showStatsAlways ? "VRAM/Temp Bar: Always Visible" : "VRAM/Temp Bar: Alert-Only");
-                    itemMode.Click += (s, e) => {
-                        showStatsAlways = !showStatsAlways;
-                        itemMode.Text = showStatsAlways ? "VRAM/Temp Bar: Always Visible" : "VRAM/Temp Bar: Alert-Only";
-                    };
-
-                    var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
-                    itemTest.Click += (s, e) => {
+                    Action triggerPreview = () => {
                         testUntil = DateTime.Now.AddSeconds(5);
                         var preview = new List<AlertLine> {
                             new AlertLine("118 FPS", ColGreenAccent, ColGreenBg),
@@ -970,14 +1426,68 @@ namespace ZeroHookHUD {
                         overlay.UpdateAlerts(preview);
                     };
 
-                    var itemExit = new ToolStripMenuItem("Exit ZeroHookHUD");
-                    itemExit.Click += (s, e) => {
+                    ToolStripMenuItem itemFps = null;
+                    ToolStripMenuItem itemMode = null;
+
+                    Action syncMenuLabels = () => {
+                        if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
+                        if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Stats Bar: Always Visible" : "Stats Bar: Alert-Only";
+                    };
+
+                    Action exitApp = () => {
                         timer.Stop();
                         tray.Visible = false;
+                        if (settingsForm != null && !settingsForm.IsDisposed) {
+                            settingsForm.Dispose();
+                        }
                         overlay.Close();
                         Application.Exit();
                     };
 
+                    Action openSettings = () => {
+                        if (settingsForm == null || settingsForm.IsDisposed) {
+                            settingsForm = new SettingsForm(settings, syncMenuLabels, triggerPreview, exitApp);
+                        } else {
+                            settingsForm.SyncFromSettings();
+                        }
+                        if (!settingsForm.Visible) settingsForm.Show();
+                        if (settingsForm.WindowState == FormWindowState.Minimized) settingsForm.WindowState = FormWindowState.Normal;
+                        settingsForm.Activate();
+                    };
+
+                    tray.Icon = SystemIcons.Information;
+                    tray.Text = "ZeroHookHUD (double-click for Settings)";
+                    tray.Visible = true;
+                    tray.DoubleClick += (s, e) => openSettings();
+
+                    var itemSettings = new ToolStripMenuItem("Settings...");
+                    itemSettings.Font = new Font(itemSettings.Font, FontStyle.Bold);
+                    itemSettings.Click += (s, e) => openSettings();
+
+                    itemFps = new ToolStripMenuItem();
+                    itemFps.Click += (s, e) => {
+                        settings.ShowFps = !settings.ShowFps;
+                        try { settings.Save(); } catch {}
+                        syncMenuLabels();
+                    };
+
+                    itemMode = new ToolStripMenuItem();
+                    itemMode.Click += (s, e) => {
+                        settings.ShowStatsAlways = !settings.ShowStatsAlways;
+                        try { settings.Save(); } catch {}
+                        syncMenuLabels();
+                    };
+
+                    var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
+                    itemTest.Click += (s, e) => triggerPreview();
+
+                    var itemExit = new ToolStripMenuItem("Exit ZeroHookHUD");
+                    itemExit.Click += (s, e) => exitApp();
+
+                    syncMenuLabels();
+
+                    menu.Items.Add(itemSettings);
+                    menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemFps);
                     menu.Items.Add(itemMode);
                     menu.Items.Add(itemTest);
@@ -988,6 +1498,11 @@ namespace ZeroHookHUD {
                     timer.Interval = 500;
                     timer.Tick += (s, e) => {
                         try {
+                            // Check if a second launch requested the Settings window
+                            if (showEvent.WaitOne(0)) {
+                                openSettings();
+                            }
+
                             if (DateTime.Now < testUntil) return;
 
                             bool isGameActive;
@@ -1005,7 +1520,7 @@ namespace ZeroHookHUD {
                                     freeMB  = mem.free  / 1048576.0;
                                     vramPct = (mem.used * 100.0) / mem.total;
 
-                                    if (vramPct >= (warnVramPct - 2)) {
+                                    if (vramPct >= (settings.WarnVramPct - 2)) {
                                         if ((DateTime.Now - lastEvictCheck).TotalSeconds >= 4) {
                                             double totEvict, maxEvict;
                                             EvictionProbe.QueryEviction(out totEvict, out maxEvict);
@@ -1016,14 +1531,14 @@ namespace ZeroHookHUD {
                                         cachedMaxEvictMB = 0.0;
                                     }
 
-                                    bool isSpilling = (vramPct >= critVramPct) || (freeMB < 700) || (cachedMaxEvictMB >= spillEvictMB);
-                                    bool isWarning  = (!isSpilling) && (vramPct >= warnVramPct);
+                                    bool isSpilling = (vramPct >= settings.CritVramPct) || (freeMB < 700) || (cachedMaxEvictMB >= settings.SpillEvictMB);
+                                    bool isWarning  = (!isSpilling) && (vramPct >= settings.WarnVramPct);
 
                                     if (isSpilling || isWarning) vramAlerting = true;
-                                    else if (vramPct < (warnVramPct - 3) && cachedMaxEvictMB < 50) vramAlerting = false;
+                                    else if (vramPct < (settings.WarnVramPct - 3) && cachedMaxEvictMB < 50) vramAlerting = false;
 
                                     if (isSpilling) {
-                                        string txt = (cachedMaxEvictMB >= spillEvictMB)
+                                        string txt = (cachedMaxEvictMB >= settings.SpillEvictMB)
                                             ? string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}% SPILL", vramPct)
                                             : string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct);
                                         hwAlerts.Add(new AlertLine(txt, ColRedAccent, ColRedBg));
@@ -1043,7 +1558,7 @@ namespace ZeroHookHUD {
 
                                 if (hwThermal || swThermal) {
                                     hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", gpuTemp), ColRedAccent, ColRedBg));
-                                } else if (gpuTemp >= gpuTempWarnC) {
+                                } else if (gpuTemp >= settings.GpuTempWarnC) {
                                     hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C", gpuTemp), ColAmberAccent, ColAmberBg));
                                 }
 
@@ -1092,10 +1607,10 @@ namespace ZeroHookHUD {
 
                             var displayLines = new List<AlertLine>();
                             if (isGameActive) {
-                                if (showFps) {
+                                if (settings.ShowFps) {
                                     displayLines.Add(new AlertLine(fps + " FPS", ColGreenAccent, ColGreenBg));
                                 }
-                                if (showStatsAlways && cachedStatsLine != null) {
+                                if (settings.ShowStatsAlways && cachedStatsLine != null) {
                                     displayLines.Add(cachedStatsLine);
                                 }
                                 displayLines.AddRange(cachedHwAlerts);
@@ -1108,6 +1623,12 @@ namespace ZeroHookHUD {
                     };
 
                     timer.Start();
+
+                    // Open Settings GUI automatically on first launch or when explicitly launched interactively (not --tray)
+                    if (!startInTrayOnly || forceOpenSettings || settings.IsFirstRun) {
+                        openSettings();
+                    }
+
                     try {
                         Application.Run();
                     } catch (Exception ex) {
@@ -1115,6 +1636,7 @@ namespace ZeroHookHUD {
                     } finally {
                         try { timer.Stop(); } catch {}
                         try { tray.Visible = false; } catch {}
+                        try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Dispose(); } catch {}
                         try { HardwareNative.nvmlShutdown(); } catch {}
                     }
                 }
