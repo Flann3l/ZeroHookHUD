@@ -1093,7 +1093,7 @@ namespace ZeroHookHUD {
         private readonly double _dpiScale = 1.0;
         private readonly AppSettings _settings;
         private readonly Action _onSettingsApplied;
-        private readonly Action _onPreview;
+        private readonly Action<AppSettings> _onTestPreview;
         private readonly Action _onUninstallExit;
 
         private readonly Color _cBg        = Color.FromArgb(18, 21, 27);
@@ -1129,15 +1129,17 @@ namespace ZeroHookHUD {
         private NumericUpDown _numVramWarn;
         private NumericUpDown _numVramCrit;
         private NumericUpDown _numGpuTemp;
+        private Button _btnTest;
         private Label _lblStatus;
         private bool _syncing;
+        private bool _testing;
 
         private int S(double v) { return (int)Math.Round(v * _dpiScale); }
 
-        public SettingsForm(AppSettings settings, Action onSettingsApplied, Action onPreview, Action onUninstallExit) {
+        public SettingsForm(AppSettings settings, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit) {
             _settings = settings;
             _onSettingsApplied = onSettingsApplied;
-            _onPreview = onPreview;
+            _onTestPreview = onTestPreview;
             _onUninstallExit = onUninstallExit;
 
             try {
@@ -1160,6 +1162,7 @@ namespace ZeroHookHUD {
             this.FormClosing += (s, e) => {
                 if (e.CloseReason == CloseReason.UserClosing) {
                     e.Cancel = true;
+                    StopTestMode();
                     this.Hide();
                 }
             };
@@ -1216,9 +1219,8 @@ namespace ZeroHookHUD {
                 };
                 b.Click += (s, e) => {
                     _selectedCorner = key;
-                    _settings.Corner = key;
                     UpdateCornerButtons();
-                    _onSettingsApplied();
+                    RefreshTestIfActive();
                 };
                 cardPos.Controls.Add(b);
                 _cornerButtons[key] = b;
@@ -1234,19 +1236,6 @@ namespace ZeroHookHUD {
             _numOpacity.Increment = 5;
             _numUiScale.Increment = 5;
 
-            EventHandler onLiveAppearance = (s, e) => {
-                if (_syncing) return;
-                _settings.OffsetX    = (int)_numOffsetX.Value;
-                _settings.OffsetY    = (int)_numOffsetY.Value;
-                _settings.OpacityPct = (int)_numOpacity.Value;
-                _settings.UiScalePct = (int)_numUiScale.Value;
-                _onSettingsApplied();
-            };
-            _numOffsetX.ValueChanged += onLiveAppearance;
-            _numOffsetY.ValueChanged += onLiveAppearance;
-            _numOpacity.ValueChanged += onLiveAppearance;
-            _numUiScale.ValueChanged += onLiveAppearance;
-
             // Card 3: Thresholds
             int cardThreshY = cardPosY + cardPosH + S(14);
             int cardThreshH = S(102);
@@ -1259,10 +1248,21 @@ namespace ZeroHookHUD {
             _numVramCrit = AddNumField(cardThresh, "VRAM Critical (%)",  S(16) + colStep,     55,  99, _settings.CritVramPct);
             _numGpuTemp  = AddNumField(cardThresh, "GPU Temp (\u00B0C)", S(16) + colStep * 2, 60, 100, _settings.GpuTempWarnC);
 
+            EventHandler onDraftChanged = (s, e) => RefreshTestIfActive();
+            _chkShowFps.CheckedChanged     += onDraftChanged;
+            _chkAlwaysStats.CheckedChanged += onDraftChanged;
+            _numOffsetX.ValueChanged       += onDraftChanged;
+            _numOffsetY.ValueChanged       += onDraftChanged;
+            _numOpacity.ValueChanged       += onDraftChanged;
+            _numUiScale.ValueChanged       += onDraftChanged;
+            _numVramWarn.ValueChanged      += onDraftChanged;
+            _numVramCrit.ValueChanged      += onDraftChanged;
+            _numGpuTemp.ValueChanged       += onDraftChanged;
+
             // Status line
             int statusY = cardThreshY + cardThreshH + S(12);
             _lblStatus = new Label {
-                Text = "Running in system tray. Changes apply live.",
+                Text = "Click 'Test HUD' to preview changes live before pressing Save & Apply.",
                 Font = _fSub,
                 ForeColor = _cMuted,
                 Size = new Size(cardW, S(20)),
@@ -1289,24 +1289,36 @@ namespace ZeroHookHUD {
             btnUninstall.Click += OnUninstallClick;
             this.Controls.Add(btnUninstall);
 
-            int btnApplyW   = S(146);
-            int btnPreviewW = S(124);
-            int btnGap      = S(10);
+            int btnApplyW = S(146);
+            int btnTestW  = S(124);
+            int btnGap    = S(10);
 
-            var btnPreview = new Button {
-                Text = "Preview (5s)",
+            _btnTest = new Button {
+                Text = "Test HUD",
                 Font = _fBtn,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = _cCard,
                 ForeColor = _cText,
                 Cursor = Cursors.Hand,
-                Size = new Size(btnPreviewW, btnH),
-                Location = new Point(winW - pad - btnApplyW - btnGap - btnPreviewW, btnY)
+                Size = new Size(btnTestW, btnH),
+                Location = new Point(winW - pad - btnApplyW - btnGap - btnTestW, btnY)
             };
-            btnPreview.FlatAppearance.BorderColor = _cBorder;
-            btnPreview.FlatAppearance.MouseOverBackColor = _cBtnHov;
-            btnPreview.Click += (s, e) => _onPreview();
-            this.Controls.Add(btnPreview);
+            _btnTest.FlatAppearance.BorderColor = _cBorder;
+            _btnTest.FlatAppearance.MouseOverBackColor = _cBtnHov;
+            _btnTest.Click += (s, e) => {
+                _testing = !_testing;
+                UpdateTestButton();
+                if (_testing) {
+                    _onTestPreview(BuildDraftSettings());
+                    _lblStatus.ForeColor = _cAccent;
+                    _lblStatus.Text = "Live Test active — tweak any setting to preview it before saving.";
+                } else {
+                    _onTestPreview(null);
+                    _lblStatus.ForeColor = _cMuted;
+                    _lblStatus.Text = "Test HUD stopped.";
+                }
+            };
+            this.Controls.Add(_btnTest);
 
             var btnApply = new Button {
                 Text = "Save & Apply",
@@ -1324,6 +1336,49 @@ namespace ZeroHookHUD {
             this.Controls.Add(btnApply);
 
             this.ClientSize = new Size(winW, btnY + btnH + S(20));
+        }
+
+        private AppSettings BuildDraftSettings() {
+            return new AppSettings {
+                ShowFps         = _chkShowFps.Checked,
+                ShowStatsAlways = _chkAlwaysStats.Checked,
+                Corner          = _selectedCorner,
+                OffsetX         = (int)_numOffsetX.Value,
+                OffsetY         = (int)_numOffsetY.Value,
+                OpacityPct      = (int)_numOpacity.Value,
+                UiScalePct      = (int)_numUiScale.Value,
+                WarnVramPct     = (int)_numVramWarn.Value,
+                CritVramPct     = (int)_numVramCrit.Value,
+                SpillEvictMB    = _settings.SpillEvictMB,
+                GpuTempWarnC    = (int)_numGpuTemp.Value
+            };
+        }
+
+        private void RefreshTestIfActive() {
+            if (_syncing || !_testing) return;
+            _onTestPreview(BuildDraftSettings());
+        }
+
+        private void UpdateTestButton() {
+            if (_btnTest == null) return;
+            if (_testing) {
+                _btnTest.Text = "Stop Test";
+                _btnTest.BackColor = Color.FromArgb(30, 48, 42);
+                _btnTest.ForeColor = _cAccent;
+                _btnTest.FlatAppearance.BorderColor = _cAccent;
+            } else {
+                _btnTest.Text = "Test HUD";
+                _btnTest.BackColor = _cCard;
+                _btnTest.ForeColor = _cText;
+                _btnTest.FlatAppearance.BorderColor = _cBorder;
+            }
+        }
+
+        private void StopTestMode() {
+            if (!_testing) return;
+            _testing = false;
+            UpdateTestButton();
+            _onTestPreview(null);
         }
 
         private void UpdateCornerButtons() {
@@ -1564,6 +1619,7 @@ namespace ZeroHookHUD {
                 using (var menu = new ContextMenuStrip())
                 using (var timer = new System.Windows.Forms.Timer()) {
                     bool vramAlerting = false;
+                    bool liveTestMode = false;
                     DateTime testUntil = DateTime.MinValue;
                     DateTime lastEvictCheck = DateTime.MinValue;
                     double cachedMaxEvictMB = 0.0;
@@ -1578,23 +1634,42 @@ namespace ZeroHookHUD {
 
                     overlay.ApplyAppearance(settings);
 
-                    Action triggerPreview = () => {
+                    Func<AppSettings, List<AlertLine>> buildPreviewLines = (s) => {
+                        var list = new List<AlertLine>();
+                        if (s.ShowFps) {
+                            list.Add(new AlertLine("118 FPS", ColGreenAccent, ColGreenBg));
+                        }
+                        if (s.ShowStatsAlways) {
+                            list.Add(new AlertLine("VRM 54% \u00B7 GPU 64\u00B0C \u00B7 RAM 48%", ColGreenAccent, ColGreenBg));
+                        }
+                        list.Add(new AlertLine(string.Format("VRM {0}% SPILL", Math.Min(99, s.CritVramPct + 2)), ColRedAccent, ColRedBg));
+                        list.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", s.GpuTempWarnC + 4), ColRedAccent, ColRedBg));
+                        return list;
+                    };
+
+                    Action triggerPreview5s = () => {
                         overlay.ApplyAppearance(settings);
                         testUntil = DateTime.Now.AddSeconds(5);
-                        var preview = new List<AlertLine> {
-                            new AlertLine("118 FPS", ColGreenAccent, ColGreenBg),
-                            new AlertLine("VRM 98% SPILL", ColRedAccent, ColRedBg),
-                            new AlertLine("GPU 87\u00B0C THROT", ColRedAccent, ColRedBg),
-                            new AlertLine("CPU THROT 82%", ColAmberAccent, ColAmberBg)
-                        };
-                        overlay.UpdateAlerts(preview);
+                        overlay.UpdateAlerts(buildPreviewLines(settings));
+                    };
+
+                    Action<AppSettings> setLiveTest = (draft) => {
+                        if (draft == null) {
+                            liveTestMode = false;
+                            overlay.ApplyAppearance(settings);
+                            overlay.UpdateAlerts(null);
+                        } else {
+                            liveTestMode = true;
+                            overlay.ApplyAppearance(draft);
+                            overlay.UpdateAlerts(buildPreviewLines(draft));
+                        }
                     };
 
                     ToolStripMenuItem itemFps = null;
                     ToolStripMenuItem itemMode = null;
 
                     Action syncMenuLabels = () => {
-                        overlay.ApplyAppearance(settings);
+                        if (!liveTestMode) overlay.ApplyAppearance(settings);
                         if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
                         if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Stats Bar: Always Visible" : "Stats Bar: Alert-Only";
                     };
@@ -1611,7 +1686,7 @@ namespace ZeroHookHUD {
 
                     Action openSettings = () => {
                         if (settingsForm == null || settingsForm.IsDisposed) {
-                            settingsForm = new SettingsForm(settings, syncMenuLabels, triggerPreview, exitApp);
+                            settingsForm = new SettingsForm(settings, syncMenuLabels, setLiveTest, exitApp);
                         } else {
                             settingsForm.SyncFromSettings();
                         }
@@ -1644,7 +1719,7 @@ namespace ZeroHookHUD {
                     };
 
                     var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
-                    itemTest.Click += (s, e) => triggerPreview();
+                    itemTest.Click += (s, e) => triggerPreview5s();
 
                     var itemExit = new ToolStripMenuItem("Exit ZeroHookHUD");
                     itemExit.Click += (s, e) => exitApp();
@@ -1668,7 +1743,7 @@ namespace ZeroHookHUD {
                                 openSettings();
                             }
 
-                            if (DateTime.Now < testUntil) return;
+                            if (liveTestMode || DateTime.Now < testUntil) return;
 
                             bool isGameActive;
                             int fps = fpsTracker.GetForegroundGameFps(out isGameActive);
