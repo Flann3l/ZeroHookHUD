@@ -46,16 +46,22 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 
 ## Quick Start
 
-1. Download `ZeroHookHUD.ps1` (or clone this repo):
+### Option 1: Setup GUI (Recommended)
+1. Download or clone this repository:
    ```powershell
    git clone https://github.com/Flann3l/ZeroHookHUD.git
-   cd ZeroHookHUD
    ```
-2. Open **PowerShell as Administrator** and run:
-   ```powershell
-   powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\ZeroHookHUD.ps1
-   ```
-3. Look for the tray icon in your system tray -> right-click -> **Preview Alerts (5s)** to test the overlay immediately.
+2. Double-click **`Install.bat`** (or right-click `Setup-ZeroHookHUD.ps1` -> *Run with PowerShell*).
+3. Check the options you want (FPS counter, alert-only vs. always-on stats, alert thresholds, Desktop shortcut, and **Auto-start at Windows login**), then click **Install / Apply**.
+4. Right-click the tray icon -> **Preview Alerts (5s)** to test the overlay immediately.
+
+*(You can re-run `Install.bat` anytime to change settings or cleanly **Uninstall**.)*
+
+### Option 2: Run Directly (No Install)
+Open **PowerShell as Administrator** and run:
+```powershell
+powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\ZeroHookHUD.ps1
+```
 
 ### Optional Parameters
 
