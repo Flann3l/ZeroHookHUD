@@ -31,11 +31,21 @@ namespace ZeroHookHUD {
 
         public bool ShowFps         = true;
         public bool ShowStatsAlways = false;
+        public string Corner        = "TopRight";
         public int  WarnVramPct     = 90;
         public int  CritVramPct     = 95;
         public int  SpillEvictMB    = 100;
         public int  GpuTempWarnC    = 83;
         public bool IsFirstRun      = false;
+
+        public static string NormalizeCorner(string c) {
+            if (string.IsNullOrWhiteSpace(c)) return "TopRight";
+            string s = c.Trim().Replace(" ", "").Replace("-", "").Replace("_", "");
+            if (s.Equals("TopLeft", StringComparison.OrdinalIgnoreCase))     return "TopLeft";
+            if (s.Equals("BottomLeft", StringComparison.OrdinalIgnoreCase))  return "BottomLeft";
+            if (s.Equals("BottomRight", StringComparison.OrdinalIgnoreCase)) return "BottomRight";
+            return "TopRight";
+        }
 
         public static AppSettings Load() {
             var s = new AppSettings();
@@ -54,6 +64,7 @@ namespace ZeroHookHUD {
                     bool b; int n;
                     if (k.Equals("ShowFps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowFps = b;
                     else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
+                    else if (k.Equals("Corner", StringComparison.OrdinalIgnoreCase)) s.Corner = NormalizeCorner(v);
                     else if (k.Equals("WarnVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.WarnVramPct = Clamp(n, 50, 98);
                     else if (k.Equals("CritVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.CritVramPct = Clamp(n, 55, 99);
                     else if (k.Equals("SpillEvictMB", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.SpillEvictMB = Clamp(n, 20, 2048);
@@ -69,6 +80,7 @@ namespace ZeroHookHUD {
             sb.AppendLine("# ZeroHookHUD Settings");
             sb.AppendLine("ShowFps=" + ShowFps);
             sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
+            sb.AppendLine("Corner=" + NormalizeCorner(Corner));
             sb.AppendLine("WarnVramPct=" + WarnVramPct);
             sb.AppendLine("CritVramPct=" + CritVramPct);
             sb.AppendLine("SpillEvictMB=" + SpillEvictMB);
@@ -653,10 +665,18 @@ namespace ZeroHookHUD {
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        private Point GetTopRightLocation(int w) {
+        public string Corner { get; set; }
+
+        private Point GetCornerLocation(int w, int h) {
             int scrW = GetSystemMetrics(0);
+            int scrH = GetSystemMetrics(1);
             if (scrW <= 0) scrW = Screen.PrimaryScreen.Bounds.Right;
-            return new Point(scrW - w - MarginPx, MarginPx);
+            if (scrH <= 0) scrH = Screen.PrimaryScreen.Bounds.Bottom;
+
+            string c = AppSettings.NormalizeCorner(Corner);
+            int x = (c == "TopLeft" || c == "BottomLeft") ? MarginPx : (scrW - w - MarginPx);
+            int y = (c == "BottomLeft" || c == "BottomRight") ? (scrH - h - MarginPx) : MarginPx;
+            return new Point(x, y);
         }
 
         private float MeasureSegmentWidth(Graphics g, StringFormat sf, string text, int dotSize, int dotGap) {
@@ -714,7 +734,7 @@ namespace ZeroHookHUD {
 
             int pillW  = Math.Max(S(74), (int)Math.Ceiling(contentW)) + 4;
             int totalH = RowHeight + 4;
-            Point targetLoc = GetTopRightLocation(pillW);
+            Point targetLoc = GetCornerLocation(pillW, totalH);
 
             if (!this.IsHandleCreated) {
                 var unused = this.Handle;
@@ -1053,6 +1073,8 @@ namespace ZeroHookHUD {
         private CheckBox _chkAlwaysStats;
         private CheckBox _chkAutoStart;
         private CheckBox _chkShortcut;
+        private string _selectedCorner;
+        private readonly Dictionary<string, Button> _cornerButtons = new Dictionary<string, Button>();
         private NumericUpDown _numVramWarn;
         private NumericUpDown _numVramCrit;
         private NumericUpDown _numGpuTemp;
@@ -1118,8 +1140,41 @@ namespace ZeroHookHUD {
             _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(100), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
             _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(130), File.Exists(AppSettings.DesktopLnk));
 
-            // Card 2: Thresholds
-            int cardThreshY = cardOptsY + cardOptsH + S(14);
+            // Card 2: HUD Position
+            int cardPosY = cardOptsY + cardOptsH + S(14);
+            int cardPosH = S(82);
+            var cardPos = NewCard(pad, cardPosY, cardW, cardPosH);
+            this.Controls.Add(cardPos);
+            AddSectionHeader(cardPos, "HUD POSITION");
+
+            _selectedCorner = AppSettings.NormalizeCorner(_settings.Corner);
+            string[] cornerKeys   = { "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
+            string[] cornerLabels = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
+            int cGap = S(8);
+            int cBtnW = (cardW - S(32) - (cGap * 3)) / 4;
+            for (int i = 0; i < 4; i++) {
+                string key = cornerKeys[i];
+                var b = new Button {
+                    Text = cornerLabels[i],
+                    Font = _fSub,
+                    FlatStyle = FlatStyle.Flat,
+                    Cursor = Cursors.Hand,
+                    Size = new Size(cBtnW, S(28)),
+                    Location = new Point(S(16) + i * (cBtnW + cGap), S(40))
+                };
+                b.Click += (s, e) => {
+                    _selectedCorner = key;
+                    _settings.Corner = key;
+                    UpdateCornerButtons();
+                    _onSettingsApplied();
+                };
+                cardPos.Controls.Add(b);
+                _cornerButtons[key] = b;
+            }
+            UpdateCornerButtons();
+
+            // Card 3: Thresholds
+            int cardThreshY = cardPosY + cardPosH + S(14);
             int cardThreshH = S(102);
             var cardThresh = NewCard(pad, cardThreshY, cardW, cardThreshH);
             this.Controls.Add(cardThresh);
@@ -1197,11 +1252,23 @@ namespace ZeroHookHUD {
             this.ClientSize = new Size(winW, btnY + btnH + S(20));
         }
 
+        private void UpdateCornerButtons() {
+            foreach (var kv in _cornerButtons) {
+                bool active = kv.Key.Equals(_selectedCorner, StringComparison.OrdinalIgnoreCase);
+                kv.Value.BackColor = active ? _cAccentBtn : _cInputBg;
+                kv.Value.ForeColor = active ? Color.White : _cText;
+                kv.Value.FlatAppearance.BorderColor = active ? _cAccent : _cBorder;
+                kv.Value.FlatAppearance.MouseOverBackColor = active ? _cAccentHov : _cBtnHov;
+            }
+        }
+
         public void SyncFromSettings() {
             _chkShowFps.Checked     = _settings.ShowFps;
             _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
             _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
             _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
+            _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
+            UpdateCornerButtons();
             _numVramWarn.Value      = _settings.WarnVramPct;
             _numVramCrit.Value      = _settings.CritVramPct;
             _numGpuTemp.Value       = _settings.GpuTempWarnC;
@@ -1218,6 +1285,7 @@ namespace ZeroHookHUD {
 
                 _settings.ShowFps         = _chkShowFps.Checked;
                 _settings.ShowStatsAlways = _chkAlwaysStats.Checked;
+                _settings.Corner          = _selectedCorner;
                 _settings.WarnVramPct     = vWarn;
                 _settings.CritVramPct     = vCrit;
                 _settings.GpuTempWarnC    = (int)_numGpuTemp.Value;
@@ -1359,6 +1427,8 @@ namespace ZeroHookHUD {
                     int.TryParse(args[++i], out settings.SpillEvictMB);
                 } else if ((a.Equals("-GpuTempWarnC", StringComparison.OrdinalIgnoreCase) || a.Equals("--gpu-temp", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
                     int.TryParse(args[++i], out settings.GpuTempWarnC);
+                } else if ((a.Equals("-Corner", StringComparison.OrdinalIgnoreCase) || a.Equals("--corner", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length) {
+                    settings.Corner = AppSettings.NormalizeCorner(args[++i]);
                 }
             }
 
@@ -1416,6 +1486,7 @@ namespace ZeroHookHUD {
                     SettingsForm settingsForm = null;
 
                     Action triggerPreview = () => {
+                        overlay.Corner = settings.Corner;
                         testUntil = DateTime.Now.AddSeconds(5);
                         var preview = new List<AlertLine> {
                             new AlertLine("118 FPS", ColGreenAccent, ColGreenBg),
@@ -1430,6 +1501,7 @@ namespace ZeroHookHUD {
                     ToolStripMenuItem itemMode = null;
 
                     Action syncMenuLabels = () => {
+                        overlay.Corner = settings.Corner;
                         if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
                         if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Stats Bar: Always Visible" : "Stats Bar: Alert-Only";
                     };

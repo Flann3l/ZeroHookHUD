@@ -53,7 +53,7 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
    Get-FileHash .\ZeroHookHUD.exe -Algorithm SHA256
    ```
 3. Run **`ZeroHookHUD.exe`**:
-   - Opens the dark-mode **Settings** window where you can configure FPS visibility, alert-only vs. always-on stats, VRAM/GPU thresholds, **Auto-start at Windows login**, Desktop shortcut, and click **Preview (5s)** live.
+   - Opens the dark-mode **Settings** window where you can configure FPS visibility, alert-only vs. always-on stats, **HUD corner position** (Top Left / Top Right / Bottom Left / Bottom Right), VRAM/GPU thresholds, **Auto-start at Windows login**, Desktop shortcut, and click **Preview (5s)** live.
    - Closing the window minimizes it quietly to your system tray.
    - Double-click the tray icon (or right-click -> **Settings...**, or launch `ZeroHookHUD.exe` again) anytime to reopen the GUI.
 
