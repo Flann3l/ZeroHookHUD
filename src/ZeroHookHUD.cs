@@ -32,6 +32,10 @@ namespace ZeroHookHUD {
         public bool ShowFps         = true;
         public bool ShowStatsAlways = false;
         public string Corner        = "TopRight";
+        public int  OffsetX         = 16;
+        public int  OffsetY         = 16;
+        public int  OpacityPct      = 100;
+        public int  UiScalePct      = 100;
         public int  WarnVramPct     = 90;
         public int  CritVramPct     = 95;
         public int  SpillEvictMB    = 100;
@@ -65,6 +69,10 @@ namespace ZeroHookHUD {
                     if (k.Equals("ShowFps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowFps = b;
                     else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
                     else if (k.Equals("Corner", StringComparison.OrdinalIgnoreCase)) s.Corner = NormalizeCorner(v);
+                    else if (k.Equals("OffsetX", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetX = Clamp(n, 0, 500);
+                    else if (k.Equals("OffsetY", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetY = Clamp(n, 0, 500);
+                    else if (k.Equals("OpacityPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OpacityPct = Clamp(n, 25, 100);
+                    else if (k.Equals("UiScalePct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.UiScalePct = Clamp(n, 75, 150);
                     else if (k.Equals("WarnVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.WarnVramPct = Clamp(n, 50, 98);
                     else if (k.Equals("CritVramPct", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.CritVramPct = Clamp(n, 55, 99);
                     else if (k.Equals("SpillEvictMB", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.SpillEvictMB = Clamp(n, 20, 2048);
@@ -81,6 +89,10 @@ namespace ZeroHookHUD {
             sb.AppendLine("ShowFps=" + ShowFps);
             sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
             sb.AppendLine("Corner=" + NormalizeCorner(Corner));
+            sb.AppendLine("OffsetX=" + OffsetX);
+            sb.AppendLine("OffsetY=" + OffsetY);
+            sb.AppendLine("OpacityPct=" + OpacityPct);
+            sb.AppendLine("UiScalePct=" + UiScalePct);
             sb.AppendLine("WarnVramPct=" + WarnVramPct);
             sb.AppendLine("CritVramPct=" + CritVramPct);
             sb.AppendLine("SpillEvictMB=" + SpillEvictMB);
@@ -618,34 +630,52 @@ namespace ZeroHookHUD {
         }
 
         private float _dpiScale = 1.0f;
+        private float _uiScale  = 1.0f;
         private List<AlertLine> _lines = new List<AlertLine>();
         private string _lastSignature = "";
         private int _lastW, _lastH, _lastX, _lastY;
+        private int _lastOpacity = 100;
+        private int _lastUiScale = 100;
         private Font _font;
         private Font _unitFont;
         private int RowHeight = 26;
-        private int MarginPx  = 16;
 
-        private int S(int v) { return (int)Math.Round(v * _dpiScale); }
+        public string Corner     { get; set; }
+        public int    OffsetX    { get; set; }
+        public int    OffsetY    { get; set; }
+        public int    OpacityPct { get; set; }
+        public int    UiScalePct { get; set; }
+
+        private int S(int v) { return (int)Math.Round(v * _dpiScale * _uiScale); }
 
         private void RefreshDpiScale() {
-            float newScale = _dpiScale;
+            float newDpi = _dpiScale;
             try {
                 uint dpi = this.IsHandleCreated ? GetDpiForWindow(this.Handle) : GetDpiForSystem();
-                if (dpi >= 96 && dpi <= 288) newScale = dpi / 96.0f;
+                if (dpi >= 96 && dpi <= 288) newDpi = dpi / 96.0f;
             } catch {}
-            if (Math.Abs(newScale - _dpiScale) > 0.01f || _font == null) {
-                _dpiScale = newScale;
+
+            int clampedScale = (UiScalePct >= 75 && UiScalePct <= 150) ? UiScalePct : 100;
+            float newUi = clampedScale / 100.0f;
+
+            bool scaleChanged = (Math.Abs(newDpi - _dpiScale) > 0.01f) || (Math.Abs(newUi - _uiScale) > 0.005f) || (_font == null);
+            if (scaleChanged) {
+                _dpiScale = newDpi;
+                _uiScale  = newUi;
                 RowHeight = S(26);
-                MarginPx  = S(16);
-                if (_font == null) {
-                    _font     = new Font("Segoe UI Semibold", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-                    _unitFont = new Font("Segoe UI", 8.25f, FontStyle.Regular, GraphicsUnit.Point);
-                }
+                if (_font != null) _font.Dispose();
+                if (_unitFont != null) _unitFont.Dispose();
+                _font     = new Font("Segoe UI Semibold", 9.5f * _uiScale, FontStyle.Regular, GraphicsUnit.Point);
+                _unitFont = new Font("Segoe UI", 8.25f * _uiScale, FontStyle.Regular, GraphicsUnit.Point);
             }
         }
 
         public HudOverlayForm() {
+            Corner     = "TopRight";
+            OffsetX    = 16;
+            OffsetY    = 16;
+            OpacityPct = 100;
+            UiScalePct = 100;
             RefreshDpiScale();
             this.AutoScaleMode = AutoScaleMode.None;
             this.FormBorderStyle = FormBorderStyle.None;
@@ -665,7 +695,16 @@ namespace ZeroHookHUD {
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        public string Corner { get; set; }
+        public void ApplyAppearance(AppSettings s) {
+            Corner     = s.Corner;
+            OffsetX    = s.OffsetX;
+            OffsetY    = s.OffsetY;
+            OpacityPct = s.OpacityPct;
+            UiScalePct = s.UiScalePct;
+            if (this.Visible && _lines.Count > 0) {
+                UpdateAlerts(new List<AlertLine>(_lines));
+            }
+        }
 
         private Point GetCornerLocation(int w, int h) {
             int scrW = GetSystemMetrics(0);
@@ -673,9 +712,13 @@ namespace ZeroHookHUD {
             if (scrW <= 0) scrW = Screen.PrimaryScreen.Bounds.Right;
             if (scrH <= 0) scrH = Screen.PrimaryScreen.Bounds.Bottom;
 
+            int ox = Math.Max(0, OffsetX);
+            int oy = Math.Max(0, OffsetY);
             string c = AppSettings.NormalizeCorner(Corner);
-            int x = (c == "TopLeft" || c == "BottomLeft") ? MarginPx : (scrW - w - MarginPx);
-            int y = (c == "BottomLeft" || c == "BottomRight") ? (scrH - h - MarginPx) : MarginPx;
+            int x = (c == "TopLeft" || c == "BottomLeft") ? ox : (scrW - w - ox);
+            int y = (c == "BottomLeft" || c == "BottomRight") ? (scrH - h - oy) : oy;
+            x = Math.Max(0, Math.Min(Math.Max(0, scrW - w), x));
+            y = Math.Max(0, Math.Min(Math.Max(0, scrH - h), y));
             return new Point(x, y);
         }
 
@@ -741,10 +784,12 @@ namespace ZeroHookHUD {
             }
 
             bool geomChanged = (_lastW != pillW || _lastH != totalH || _lastX != targetLoc.X || _lastY != targetLoc.Y);
+            bool styleChanged = (_lastOpacity != OpacityPct || _lastUiScale != UiScalePct);
 
-            if (changed || !this.Visible || geomChanged) {
+            if (changed || !this.Visible || geomChanged || styleChanged) {
                 RenderLayered(pillW, totalH, targetLoc);
                 _lastW = pillW; _lastH = totalH; _lastX = targetLoc.X; _lastY = targetLoc.Y;
+                _lastOpacity = OpacityPct; _lastUiScale = UiScalePct;
             }
 
             if (!this.Visible) {
@@ -865,10 +910,12 @@ namespace ZeroHookHUD {
                     var size = new SIZE(width, height);
                     var ptSrc = new POINT(0, 0);
                     var ptDst = new POINT(location.X, location.Y);
+                    int clampedOp = (OpacityPct >= 25 && OpacityPct <= 100) ? OpacityPct : 100;
+                    byte constAlpha = (byte)Math.Max(64, Math.Min(255, (int)Math.Round(255.0 * clampedOp / 100.0)));
                     var blend = new BLENDFUNCTION {
                         BlendOp = AC_SRC_OVER,
                         BlendFlags = 0,
-                        SourceConstantAlpha = 255,
+                        SourceConstantAlpha = constAlpha,
                         AlphaFormat = AC_SRC_ALPHA
                     };
                     UpdateLayeredWindow(this.Handle, screenDc, ref ptDst, ref size, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
@@ -1075,10 +1122,15 @@ namespace ZeroHookHUD {
         private CheckBox _chkShortcut;
         private string _selectedCorner;
         private readonly Dictionary<string, Button> _cornerButtons = new Dictionary<string, Button>();
+        private NumericUpDown _numOffsetX;
+        private NumericUpDown _numOffsetY;
+        private NumericUpDown _numOpacity;
+        private NumericUpDown _numUiScale;
         private NumericUpDown _numVramWarn;
         private NumericUpDown _numVramCrit;
         private NumericUpDown _numGpuTemp;
         private Label _lblStatus;
+        private bool _syncing;
 
         private int S(double v) { return (int)Math.Round(v * _dpiScale); }
 
@@ -1140,12 +1192,12 @@ namespace ZeroHookHUD {
             _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(100), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
             _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(130), File.Exists(AppSettings.DesktopLnk));
 
-            // Card 2: HUD Position
+            // Card 2: HUD Position & Appearance
             int cardPosY = cardOptsY + cardOptsH + S(14);
-            int cardPosH = S(82);
+            int cardPosH = S(148);
             var cardPos = NewCard(pad, cardPosY, cardW, cardPosH);
             this.Controls.Add(cardPos);
-            AddSectionHeader(cardPos, "HUD POSITION");
+            AddSectionHeader(cardPos, "HUD POSITION & APPEARANCE");
 
             _selectedCorner = AppSettings.NormalizeCorner(_settings.Corner);
             string[] cornerKeys   = { "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
@@ -1172,6 +1224,28 @@ namespace ZeroHookHUD {
                 _cornerButtons[key] = b;
             }
             UpdateCornerButtons();
+
+            int appColStep = (cardW - S(32)) / 4;
+            int appFieldW  = appColStep - S(10);
+            _numOffsetX = AddNumFieldAt(cardPos, "Offset X (px)", S(16),                  S(80), appFieldW,  0, 500, _settings.OffsetX);
+            _numOffsetY = AddNumFieldAt(cardPos, "Offset Y (px)", S(16) + appColStep,     S(80), appFieldW,  0, 500, _settings.OffsetY);
+            _numOpacity = AddNumFieldAt(cardPos, "Opacity (%)",   S(16) + appColStep * 2, S(80), appFieldW, 25, 100, _settings.OpacityPct);
+            _numUiScale = AddNumFieldAt(cardPos, "UI Scale (%)",  S(16) + appColStep * 3, S(80), appFieldW, 75, 150, _settings.UiScalePct);
+            _numOpacity.Increment = 5;
+            _numUiScale.Increment = 5;
+
+            EventHandler onLiveAppearance = (s, e) => {
+                if (_syncing) return;
+                _settings.OffsetX    = (int)_numOffsetX.Value;
+                _settings.OffsetY    = (int)_numOffsetY.Value;
+                _settings.OpacityPct = (int)_numOpacity.Value;
+                _settings.UiScalePct = (int)_numUiScale.Value;
+                _onSettingsApplied();
+            };
+            _numOffsetX.ValueChanged += onLiveAppearance;
+            _numOffsetY.ValueChanged += onLiveAppearance;
+            _numOpacity.ValueChanged += onLiveAppearance;
+            _numUiScale.ValueChanged += onLiveAppearance;
 
             // Card 3: Thresholds
             int cardThreshY = cardPosY + cardPosH + S(14);
@@ -1263,15 +1337,24 @@ namespace ZeroHookHUD {
         }
 
         public void SyncFromSettings() {
-            _chkShowFps.Checked     = _settings.ShowFps;
-            _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
-            _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
-            _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
-            _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
-            UpdateCornerButtons();
-            _numVramWarn.Value      = _settings.WarnVramPct;
-            _numVramCrit.Value      = _settings.CritVramPct;
-            _numGpuTemp.Value       = _settings.GpuTempWarnC;
+            _syncing = true;
+            try {
+                _chkShowFps.Checked     = _settings.ShowFps;
+                _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
+                _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
+                _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
+                _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
+                UpdateCornerButtons();
+                _numOffsetX.Value       = _settings.OffsetX;
+                _numOffsetY.Value       = _settings.OffsetY;
+                _numOpacity.Value       = _settings.OpacityPct;
+                _numUiScale.Value       = _settings.UiScalePct;
+                _numVramWarn.Value      = _settings.WarnVramPct;
+                _numVramCrit.Value      = _settings.CritVramPct;
+                _numGpuTemp.Value       = _settings.GpuTempWarnC;
+            } finally {
+                _syncing = false;
+            }
         }
 
         private void OnSaveApplyClick(object sender, EventArgs e) {
@@ -1286,6 +1369,10 @@ namespace ZeroHookHUD {
                 _settings.ShowFps         = _chkShowFps.Checked;
                 _settings.ShowStatsAlways = _chkAlwaysStats.Checked;
                 _settings.Corner          = _selectedCorner;
+                _settings.OffsetX         = (int)_numOffsetX.Value;
+                _settings.OffsetY         = (int)_numOffsetY.Value;
+                _settings.OpacityPct      = (int)_numOpacity.Value;
+                _settings.UiScalePct      = (int)_numUiScale.Value;
                 _settings.WarnVramPct     = vWarn;
                 _settings.CritVramPct     = vCrit;
                 _settings.GpuTempWarnC    = (int)_numGpuTemp.Value;
@@ -1356,23 +1443,27 @@ namespace ZeroHookHUD {
         }
 
         private NumericUpDown AddNumField(Panel parent, string label, int x, int min, int max, int val) {
+            return AddNumFieldAt(parent, label, x, S(38), S(100), min, max, val);
+        }
+
+        private NumericUpDown AddNumFieldAt(Panel parent, string label, int x, int y, int width, int min, int max, int val) {
             parent.Controls.Add(new Label {
                 Text = label,
                 Font = _fSub,
                 ForeColor = _cMuted,
                 AutoSize = true,
-                Location = new Point(x, S(38))
+                Location = new Point(x, y)
             });
             var n = new NumericUpDown {
                 Minimum = min,
                 Maximum = max,
-                Value = val,
+                Value = Math.Max(min, Math.Min(max, val)),
                 Font = _fBody,
                 BackColor = _cInputBg,
                 ForeColor = _cText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Size = new Size(S(100), S(26)),
-                Location = new Point(x, S(60))
+                Size = new Size(width, S(26)),
+                Location = new Point(x, y + S(22))
             };
             parent.Controls.Add(n);
             return n;
@@ -1485,8 +1576,10 @@ namespace ZeroHookHUD {
 
                     SettingsForm settingsForm = null;
 
+                    overlay.ApplyAppearance(settings);
+
                     Action triggerPreview = () => {
-                        overlay.Corner = settings.Corner;
+                        overlay.ApplyAppearance(settings);
                         testUntil = DateTime.Now.AddSeconds(5);
                         var preview = new List<AlertLine> {
                             new AlertLine("118 FPS", ColGreenAccent, ColGreenBg),
@@ -1501,7 +1594,7 @@ namespace ZeroHookHUD {
                     ToolStripMenuItem itemMode = null;
 
                     Action syncMenuLabels = () => {
-                        overlay.Corner = settings.Corner;
+                        overlay.ApplyAppearance(settings);
                         if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
                         if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Stats Bar: Always Visible" : "Stats Bar: Alert-Only";
                     };
