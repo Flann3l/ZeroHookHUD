@@ -1034,7 +1034,8 @@ namespace ZeroHookHUD {
         private readonly Font _fTitle = new Font("Segoe UI Semibold", 13f, FontStyle.Regular);
         private readonly Font _fSub   = new Font("Segoe UI", 8.75f, FontStyle.Regular);
         private readonly Font _fBadge = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular);
-        private readonly Font _fDesc  = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fDesc  = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular);
+        private readonly Font _fImp   = new Font("Segoe UI", 8.25f, FontStyle.Regular);
         private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
 
         private int S(double v) { return (int)Math.Round(v * _scale); }
@@ -1051,7 +1052,7 @@ namespace ZeroHookHUD {
             Color cAmber  = Color.FromArgb(245, 176, 65);
             Color cRed    = Color.FromArgb(242, 112, 112);
 
-            int winW  = S(540);
+            int winW  = S(640);
             int pad   = S(20);
             int cardW = winW - pad * 2;
 
@@ -1068,7 +1069,7 @@ namespace ZeroHookHUD {
             this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
 
             this.Controls.Add(new Label {
-                Text = "What Each Alert Means",
+                Text = "Alert Guide — What Each Warning Means",
                 Font = _fTitle,
                 ForeColor = cText,
                 AutoSize = true,
@@ -1076,7 +1077,7 @@ namespace ZeroHookHUD {
             });
 
             this.Controls.Add(new Label {
-                Text = "Normal 100% GPU or CPU load never triggers alerts. Badges appear only for real bottlenecks.",
+                Text = "Normal 100% GPU/CPU load never triggers alerts. Warnings only appear when something is hurting performance.",
                 Font = _fSub,
                 ForeColor = cMuted,
                 AutoSize = true,
@@ -1084,21 +1085,31 @@ namespace ZeroHookHUD {
             });
 
             var rows = new[] {
-                Tuple.Create(string.Format("VRM {0}%", settings.WarnVramPct),         cAmber, "VRAM usage reached your Warning threshold."),
-                Tuple.Create(string.Format("VRM {0}%", settings.CritVramPct),         cRed,   "VRAM reached Critical threshold or under 700 MB free."),
-                Tuple.Create(string.Format("VRM {0}% SPILL", Math.Min(99, settings.CritVramPct + 2)), cRed, "Dedicated VRAM is spilling into system RAM (>= 100 MB evicted)."),
-                Tuple.Create(string.Format("GPU {0}\u00B0C", settings.GpuTempWarnC),  cAmber, "GPU temperature reached your Temp Warning threshold."),
-                Tuple.Create(string.Format("GPU {0}\u00B0C THROT", settings.GpuTempWarnC + 4), cRed, "NVIDIA NVML reports active SW or HW thermal throttling."),
-                Tuple.Create("GPU PWR BRAKE",                                         cRed,   "NVIDIA hardware power-brake is capping GPU clocks."),
-                Tuple.Create("CPU THROT 82%",                                         cRed,   "CPU frequency < 88% of base while load >= 60% for >= 4s."),
-                Tuple.Create("CPU QUEUE 28",                                          cAmber, "Thread starvation (queue >= 1.5x logical cores for >= 6s)."),
-                Tuple.Create("RAM 90%",                                               cAmber, "System RAM >= 90% used or under 3 GB available."),
-                Tuple.Create("RAM 95% PAGE",                                          cRed,   "System RAM >= 94% or under 2 GB free (likely paging to disk).")
+                Tuple.Create(string.Format("VRM {0}%", settings.WarnVramPct),         cAmber, "VRAM usage reached your Warning threshold.",
+                    "Approaching full—upcoming scenes or high-res textures may begin to stutter."),
+                Tuple.Create(string.Format("VRM {0}%", settings.CritVramPct),         cRed,   "VRAM critically full (or under 700 MB free).",
+                    "High risk of sudden FPS drops and blurry texture pop-in; lower texture quality."),
+                Tuple.Create(string.Format("VRM {0}% SPILL", Math.Min(99, settings.CritVramPct + 2)), cRed, "Dedicated VRAM is spilling into slower system RAM.",
+                    "Causes severe stuttering and massive FPS drops—lower textures or ray tracing."),
+                Tuple.Create(string.Format("GPU {0}\u00B0C", settings.GpuTempWarnC),  cAmber, "GPU temperature reached your Temp Warning threshold.",
+                    "Getting hot—GPU boost clocks may start stepping down."),
+                Tuple.Create(string.Format("GPU {0}\u00B0C THROT", settings.GpuTempWarnC + 4), cRed, "NVIDIA NVML reports active thermal throttling.",
+                    "GPU is actively cutting clocks to cool down—check fan curves or case airflow."),
+                Tuple.Create("GPU PWR BRAKE",                                         cRed,   "NVIDIA hardware power-brake is capping GPU clocks.",
+                    "Severe FPS loss caused by power delivery/cable protection or thermal safety."),
+                Tuple.Create("CPU THROT 82%",                                         cRed,   "CPU clocks dropped below 88% of base under load.",
+                    "CPU thermal or power throttling—causes poor 1% lows and uneven frametimes."),
+                Tuple.Create("CPU QUEUE 28",                                          cAmber, "Too many threads waiting for CPU cores.",
+                    "Background apps are starving the game—causes microstutter and input lag."),
+                Tuple.Create("RAM 90%",                                               cAmber, "System RAM >= 90% used (or under 3 GB free).",
+                    "Close heavy background apps (browsers, Discord) before Windows starts paging."),
+                Tuple.Create("RAM 95% PAGE",                                          cRed,   "System RAM exhausted (>= 94% or under 2 GB free).",
+                    "Windows is swapping memory to disk—causes heavy freezing and frametime spikes.")
             };
 
-            int rowH  = S(32);
+            int rowH  = S(44);
             int cardY = S(68);
-            int cardH = S(16) + rows.Length * rowH;
+            int cardH = S(14) + rows.Length * rowH;
 
             var card = new RoundedPanel {
                 Location = new Point(pad, cardY),
@@ -1114,12 +1125,13 @@ namespace ZeroHookHUD {
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
                 int badgeW = S(132);
-                int badgeH = S(22);
-                int y = S(8);
+                int badgeH = S(24);
+                int y = S(7);
 
-                using (var descBr = new SolidBrush(Color.FromArgb(212, 218, 228)))
+                using (var descBr = new SolidBrush(Color.FromArgb(228, 233, 240)))
+                using (var impBr  = new SolidBrush(Color.FromArgb(148, 160, 180)))
                 using (var divPen = new Pen(Color.FromArgb(34, 40, 54), 1f))
-                using (var sfC = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
+                using (var sfC = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter }) {
                     for (int i = 0; i < rows.Length; i++) {
                         var row = rows[i];
                         Color accent = row.Item2;
@@ -1141,8 +1153,10 @@ namespace ZeroHookHUD {
                             g.DrawString(row.Item1, _fBadge, tBr, new RectangleF(bRect.X + S(19), bRect.Y, badgeW - S(22), badgeH), sfC);
                         }
 
-                        var dRect = new RectangleF(S(14) + badgeW + S(12), y, cardW - badgeW - S(38), rowH);
-                        g.DrawString(row.Item3, _fDesc, descBr, dRect, sfC);
+                        float textX = S(14) + badgeW + S(14);
+                        float textW = cardW - textX - S(14);
+                        g.DrawString(row.Item3, _fDesc, descBr, new RectangleF(textX, y + S(4),  textW, S(18)), sfC);
+                        g.DrawString(row.Item4, _fImp,  impBr,  new RectangleF(textX, y + S(22), textW, S(18)), sfC);
 
                         if (i < rows.Length - 1) {
                             g.DrawLine(divPen, S(14), y + rowH, cardW - S(14), y + rowH);
@@ -1176,7 +1190,7 @@ namespace ZeroHookHUD {
 
         protected override void Dispose(bool disposing) {
             if (disposing) {
-                _fTitle.Dispose(); _fSub.Dispose(); _fBadge.Dispose(); _fDesc.Dispose(); _fBtn.Dispose();
+                _fTitle.Dispose(); _fSub.Dispose(); _fBadge.Dispose(); _fDesc.Dispose(); _fImp.Dispose(); _fBtn.Dispose();
             }
             base.Dispose(disposing);
         }
