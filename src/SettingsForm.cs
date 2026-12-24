@@ -468,6 +468,7 @@ namespace ZeroHookHUD {
     internal class SettingsForm : Form {
         private readonly double _dpiScale = 1.0;
         private readonly AppSettings _settings;
+        private readonly SessionAlertLog _sessionLog;
         private readonly Action _onSettingsApplied;
         private readonly Action<AppSettings> _onTestPreview;
         private readonly Action _onUninstallExit;
@@ -518,8 +519,9 @@ namespace ZeroHookHUD {
 
         private int S(double v) { return (int)Math.Round(v * _dpiScale); }
 
-        public SettingsForm(AppSettings settings, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit) {
+        public SettingsForm(AppSettings settings, SessionAlertLog sessionLog, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit) {
             _settings = settings;
+            _sessionLog = sessionLog;
             _onSettingsApplied = onSettingsApplied;
             _onTestPreview = onTestPreview;
             _onUninstallExit = onUninstallExit;
@@ -664,16 +666,38 @@ namespace ZeroHookHUD {
             this.Controls.Add(cardThresh);
             AddSectionHeader(cardThresh, "ALERT THRESHOLDS");
 
-            int guideW = S(118);
-            var btnGuide = new RoundedButton {
-                Text = "? Alert Guide",
+            int guideW = S(96);
+            int logW   = S(86);
+            int hdrGap = S(8);
+
+            var btnLog = new RoundedButton {
+                Text = "Alert Log",
                 Font = _fSec,
                 Radius = S(6),
                 FillColor = _cInputBg,
                 HoverFillColor = _cBtnHov,
                 BorderColor = _cBorder,
                 HoverBorderColor = _cAccent,
-                TextColor = _cMuted,
+                TextColor = _cText,
+                Size = new Size(logW, S(22)),
+                Location = new Point(cardW - S(16) - guideW - hdrGap - logW, S(9))
+            };
+            btnLog.Click += (s, e) => {
+                using (var dlg = new AlertLogForm(_dpiScale, _sessionLog, _settings, this.Icon)) {
+                    dlg.ShowDialog(this);
+                }
+            };
+            cardThresh.Controls.Add(btnLog);
+
+            var btnGuide = new RoundedButton {
+                Text = "Alert Guide",
+                Font = _fSec,
+                Radius = S(6),
+                FillColor = _cInputBg,
+                HoverFillColor = _cBtnHov,
+                BorderColor = _cBorder,
+                HoverBorderColor = _cAccent,
+                TextColor = _cText,
                 Size = new Size(guideW, S(22)),
                 Location = new Point(cardW - S(16) - guideW, S(9))
             };
@@ -1191,6 +1215,232 @@ namespace ZeroHookHUD {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 _fTitle.Dispose(); _fSub.Dispose(); _fBadge.Dispose(); _fDesc.Dispose(); _fImp.Dispose(); _fBtn.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal class AlertLogForm : Form {
+        private readonly double _scale;
+        private readonly SessionAlertLog _log;
+        private readonly AppSettings _settings;
+        private readonly Font _fTitle = new Font("Segoe UI Semibold", 13f, FontStyle.Regular);
+        private readonly Font _fSub   = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fTime  = new Font("Consolas", 8.75f, FontStyle.Regular);
+        private readonly Font _fBadge = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular);
+        private readonly Font _fGame  = new Font("Segoe UI", 9f, FontStyle.Regular);
+        private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+
+        private Panel _listHost;
+        private Label _lblCount;
+
+        private int S(double v) { return (int)Math.Round(v * _scale); }
+
+        public AlertLogForm(double dpiScale, SessionAlertLog log, AppSettings settings, Icon icon) {
+            _scale = dpiScale;
+            _log = log;
+            _settings = settings;
+            if (icon != null) this.Icon = icon;
+
+            Color cBg     = Color.FromArgb(15, 18, 24);
+            Color cCard   = Color.FromArgb(23, 27, 36);
+            Color cBorder = Color.FromArgb(40, 47, 62);
+            Color cText   = Color.FromArgb(232, 236, 242);
+            Color cMuted  = Color.FromArgb(148, 160, 180);
+
+            int winW  = S(540);
+            int pad   = S(20);
+            int cardW = winW - pad * 2;
+
+            this.Text = "ZeroHookHUD — Session Alert Log";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = cBg;
+            this.ForeColor = cText;
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.KeyPreview = true;
+            this.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) this.Close(); };
+            this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
+
+            this.Controls.Add(new Label {
+                Text = "Session Alert Log",
+                Font = _fTitle,
+                ForeColor = cText,
+                AutoSize = true,
+                Location = new Point(pad, S(14))
+            });
+
+            _lblCount = new Label {
+                Font = _fSub,
+                ForeColor = cMuted,
+                AutoSize = true,
+                Location = new Point(pad, S(42))
+            };
+            this.Controls.Add(_lblCount);
+
+            int cardY = S(68);
+            int cardH = S(320);
+            var card = new RoundedPanel {
+                Location = new Point(pad, cardY),
+                Size = new Size(cardW, cardH),
+                BackColor = cCard,
+                FillColor = cCard,
+                BorderColor = cBorder,
+                Radius = S(10)
+            };
+            this.Controls.Add(card);
+
+            _listHost = new Panel {
+                Location = new Point(S(8), S(8)),
+                Size = new Size(cardW - S(16), cardH - S(16)),
+                BackColor = cCard,
+                AutoScroll = true
+            };
+            card.Controls.Add(_listHost);
+
+            int btnY = cardY + cardH + S(14);
+            int btnH = S(34);
+
+            var btnClear = new RoundedButton {
+                Text = "Clear Log",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = Color.FromArgb(40, 22, 26),
+                HoverFillColor = Color.FromArgb(58, 28, 34),
+                BorderColor = Color.FromArgb(110, 242, 112, 112),
+                HoverBorderColor = Color.FromArgb(242, 112, 112),
+                TextColor = Color.FromArgb(242, 112, 112),
+                Size = new Size(S(102), btnH),
+                Location = new Point(pad, btnY)
+            };
+            btnClear.Click += (s, e) => { _log.Clear(); RebuildList(); };
+            this.Controls.Add(btnClear);
+
+            int btnCloseW = S(100);
+            int btnGuideW = S(118);
+            int btnGap    = S(10);
+
+            var btnGuide = new RoundedButton {
+                Text = "Alert Guide",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = cCard,
+                HoverFillColor = Color.FromArgb(34, 40, 52),
+                BorderColor = cBorder,
+                HoverBorderColor = Color.FromArgb(52, 199, 132),
+                TextColor = cText,
+                Size = new Size(btnGuideW, btnH),
+                Location = new Point(winW - pad - btnCloseW - btnGap - btnGuideW, btnY)
+            };
+            btnGuide.Click += (s, e) => {
+                using (var guide = new AlertGuideForm(_scale, _settings, this.Icon)) {
+                    guide.ShowDialog(this);
+                }
+            };
+            this.Controls.Add(btnGuide);
+
+            var btnClose = new RoundedButton {
+                Text = "Close",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = Color.FromArgb(34, 158, 104),
+                HoverFillColor = Color.FromArgb(44, 180, 120),
+                BorderColor = Color.FromArgb(80, 96, 224, 160),
+                HoverBorderColor = Color.FromArgb(52, 199, 132),
+                TextColor = Color.White,
+                Size = new Size(btnCloseW, btnH),
+                Location = new Point(winW - pad - btnCloseW, btnY)
+            };
+            btnClose.Click += (s, e) => this.Close();
+            this.Controls.Add(btnClose);
+
+            this.ClientSize = new Size(winW, btnY + btnH + S(18));
+            RebuildList();
+        }
+
+        private void RebuildList() {
+            _listHost.Controls.Clear();
+            var entries = _log.GetSnapshot();
+            _lblCount.Text = (entries.Count == 0)
+                ? "In-memory session log (0 alerts recorded — zero disk usage)."
+                : string.Format("In-memory session log ({0} alert{1}, newest first — 30s dedup per type).", entries.Count, entries.Count == 1 ? "" : "s");
+
+            if (entries.Count == 0) {
+                _listHost.Controls.Add(new Label {
+                    Text = "No performance warnings recorded this session.\n\nIf VRAM spill, GPU/CPU throttling, or RAM paging occurs while gaming, it will appear here.",
+                    Font = _fSub,
+                    ForeColor = Color.FromArgb(130, 142, 162),
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Size = new Size(_listHost.Width - S(16), _listHost.Height - S(16)),
+                    Location = new Point(S(8), S(8))
+                });
+                return;
+            }
+
+            int rowH = S(34);
+            int canvasH = Math.Max(_listHost.Height, entries.Count * rowH + S(4));
+            int canvasW = _listHost.Width - (canvasH > _listHost.Height ? SystemInformation.VerticalScrollBarWidth + S(4) : 0);
+
+            var canvas = new Panel {
+                Location = new Point(0, 0),
+                Size = new Size(canvasW, canvasH),
+                BackColor = _listHost.BackColor
+            };
+            canvas.Paint += (s, e) => {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+                int timeW  = S(68);
+                int badgeW = S(136);
+                int badgeH = S(22);
+                int y = 0;
+
+                using (var timeBr = new SolidBrush(Color.FromArgb(146, 158, 178)))
+                using (var gameBr = new SolidBrush(Color.FromArgb(228, 233, 240)))
+                using (var divPen = new Pen(Color.FromArgb(34, 40, 54), 1f))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter }) {
+                    for (int i = 0; i < entries.Count; i++) {
+                        var item = entries[i];
+                        bool isRed = (item.Accent.R >= 220 && item.Accent.G < 130);
+                        Color accent = isRed ? Color.FromArgb(242, 112, 112) : Color.FromArgb(245, 176, 65);
+                        Color pillBg = isRed ? Color.FromArgb(46, 22, 26) : Color.FromArgb(44, 34, 18);
+
+                        g.DrawString(item.Timestamp.ToString("HH:mm:ss"), _fTime, timeBr, new RectangleF(S(6), y, timeW, rowH), sf);
+
+                        var bRect = new RectangleF(S(6) + timeW + S(6), y + (rowH - badgeH) / 2f, badgeW, badgeH);
+                        using (var bp = UiDraw.RoundedRect(bRect, S(6)))
+                        using (var bBr = new SolidBrush(pillBg))
+                        using (var bPen = new Pen(Color.FromArgb(110, accent), 1f)) {
+                            g.FillPath(bBr, bp);
+                            g.DrawPath(bPen, bp);
+                        }
+                        float dotD = S(6);
+                        using (var dBr = new SolidBrush(accent)) {
+                            g.FillEllipse(dBr, bRect.X + S(8), bRect.Y + (badgeH - dotD) / 2f, dotD, dotD);
+                        }
+                        using (var tBr = new SolidBrush(accent)) {
+                            g.DrawString(item.Badge, _fBadge, tBr, new RectangleF(bRect.X + S(19), bRect.Y, badgeW - S(22), badgeH), sf);
+                        }
+
+                        float gx = bRect.Right + S(12);
+                        g.DrawString(item.GameName, _fGame, gameBr, new RectangleF(gx, y, canvasW - gx - S(8), rowH), sf);
+
+                        if (i < entries.Count - 1) {
+                            g.DrawLine(divPen, S(6), y + rowH, canvasW - S(6), y + rowH);
+                        }
+                        y += rowH;
+                    }
+                }
+            };
+            _listHost.Controls.Add(canvas);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _fTitle.Dispose(); _fSub.Dispose(); _fTime.Dispose(); _fBadge.Dispose(); _fGame.Dispose(); _fBtn.Dispose();
             }
             base.Dispose(disposing);
         }

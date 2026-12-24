@@ -332,9 +332,11 @@ namespace ZeroHookHUD {
         private long _lastRestartAttempt;
         private long _lastPruneTicks;
         private uint _cachedFgPid;
+        private string _cachedFgName = "";
         private bool _cachedFgIsNonGame;
 
         public bool IsActive { get { return _running; } }
+        public string CurrentGameName { get { return _cachedFgIsNonGame ? "" : _cachedFgName; } }
 
         public EtwFpsTracker() {
             _lastPruneTicks = Stopwatch.GetTimestamp();
@@ -463,8 +465,10 @@ namespace ZeroHookHUD {
                 string procName = GetProcessNameNoHandle(fgPid);
                 if (string.IsNullOrEmpty(procName)) {
                     _cachedFgPid = 0;
+                    _cachedFgName = "";
                     return 0;
                 }
+                _cachedFgName = procName;
                 _cachedFgIsNonGame = NonGameProcesses.Contains(procName);
             }
             if (_cachedFgIsNonGame) return 0;
@@ -581,8 +585,60 @@ namespace ZeroHookHUD {
         public string Text;
         public Color Accent;
         public Color Bg;
-        public AlertLine(string text, Color accent, Color bg) {
-            Text = text; Accent = accent; Bg = bg;
+        public string CategoryKey;
+        public AlertLine(string text, Color accent, Color bg, string categoryKey = null) {
+            Text = text; Accent = accent; Bg = bg; CategoryKey = categoryKey ?? text;
+        }
+    }
+
+    public class AlertLogEntry {
+        public DateTime Timestamp;
+        public string Badge;
+        public Color Accent;
+        public string GameName;
+    }
+
+    public class SessionAlertLog {
+        private const int MaxEntries = 200;
+        private readonly object _lock = new object();
+        private readonly List<AlertLogEntry> _entries = new List<AlertLogEntry>();
+        private readonly Dictionary<string, DateTime> _lastLogged = new Dictionary<string, DateTime>();
+
+        public void Record(string categoryKey, string badge, Color accent, string gameName) {
+            DateTime now = DateTime.Now;
+            lock (_lock) {
+                DateTime prev;
+                if (_lastLogged.TryGetValue(categoryKey, out prev) && (now - prev).TotalSeconds < 30.0) {
+                    return;
+                }
+                _lastLogged[categoryKey] = now;
+                _entries.Insert(0, new AlertLogEntry {
+                    Timestamp = now,
+                    Badge     = badge,
+                    Accent    = accent,
+                    GameName  = string.IsNullOrWhiteSpace(gameName) ? "System" : gameName
+                });
+                if (_entries.Count > MaxEntries) {
+                    _entries.RemoveRange(MaxEntries, _entries.Count - MaxEntries);
+                }
+            }
+        }
+
+        public List<AlertLogEntry> GetSnapshot() {
+            lock (_lock) {
+                return new List<AlertLogEntry>(_entries);
+            }
+        }
+
+        public int Count {
+            get { lock (_lock) { return _entries.Count; } }
+        }
+
+        public void Clear() {
+            lock (_lock) {
+                _entries.Clear();
+                _lastLogged.Clear();
+            }
         }
     }
 
@@ -1281,6 +1337,7 @@ namespace ZeroHookHUD {
                     int cpuStarveTicks = 0;
                     int tickCount = 0;
                     var cachedHwAlerts = new List<AlertLine>();
+                    var sessionLog = new SessionAlertLog();
                     AlertLine cachedStatsLine = null;
                     string lastTipSummary = "";
 
@@ -1391,7 +1448,7 @@ namespace ZeroHookHUD {
 
                     Action openSettings = () => {
                         if (settingsForm == null || settingsForm.IsDisposed) {
-                            settingsForm = new SettingsForm(settings, syncMenuLabels, setLiveTest, exitApp);
+                            settingsForm = new SettingsForm(settings, sessionLog, syncMenuLabels, setLiveTest, exitApp);
                             settingsForm.Icon = appIcon;
                         } else {
                             settingsForm.SyncFromSettings();
@@ -1399,6 +1456,17 @@ namespace ZeroHookHUD {
                         if (!settingsForm.Visible) settingsForm.Show();
                         if (settingsForm.WindowState == FormWindowState.Minimized) settingsForm.WindowState = FormWindowState.Normal;
                         settingsForm.Activate();
+                    };
+
+                    Action openAlertLog = () => {
+                        double dpi = 1.0;
+                        try {
+                            uint d = HudOverlayForm.GetDpiForSystem();
+                            if (d >= 96 && d <= 288) dpi = d / 96.0;
+                        } catch {}
+                        using (var dlg = new AlertLogForm(dpi, sessionLog, settings, appIcon)) {
+                            dlg.ShowDialog();
+                        }
                     };
 
                     tray.Icon = appIcon;
@@ -1447,6 +1515,10 @@ namespace ZeroHookHUD {
                         syncMenuLabels();
                     };
 
+                    var itemLog = new ToolStripMenuItem("Session Alert Log...");
+                    itemLog.Padding = new Padding(0, 4, 8, 4);
+                    itemLog.Click += (s, e) => openAlertLog();
+
                     var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
                     itemTest.Padding = new Padding(0, 4, 8, 4);
                     itemTest.Click += (s, e) => triggerPreview5s();
@@ -1461,6 +1533,7 @@ namespace ZeroHookHUD {
                     menu.Items.Add(itemHeader);
                     menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemSettings);
+                    menu.Items.Add(itemLog);
                     menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemPause);
                     menu.Items.Add(itemFps);
@@ -1521,12 +1594,13 @@ namespace ZeroHookHUD {
                                     else if (vramPct < (settings.WarnVramPct - 3) && cachedMaxEvictMB < 50) vramAlerting = false;
 
                                     if (isSpilling) {
-                                        string txt = (cachedMaxEvictMB >= settings.SpillEvictMB)
+                                        bool hasEvict = cachedMaxEvictMB >= settings.SpillEvictMB;
+                                        string txt = hasEvict
                                             ? string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}% SPILL", vramPct)
                                             : string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct);
-                                        hwAlerts.Add(new AlertLine(txt, ColRedAccent, ColRedBg));
+                                        hwAlerts.Add(new AlertLine(txt, ColRedAccent, ColRedBg, hasEvict ? "vram_spill" : "vram_crit"));
                                     } else if (isWarning || vramAlerting) {
-                                        hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct), ColAmberAccent, ColAmberBg));
+                                        hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct), ColAmberAccent, ColAmberBg, "vram_warn"));
                                     }
                                 }
 
@@ -1540,13 +1614,13 @@ namespace ZeroHookHUD {
                                 bool hwPwrBrk  = (throttleMask & HardwareNative.THROTTLE_HW_POWER_BRAKE) != 0;
 
                                 if (hwThermal || swThermal) {
-                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", gpuTemp), ColRedAccent, ColRedBg));
+                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", gpuTemp), ColRedAccent, ColRedBg, "gpu_throt"));
                                 } else if (gpuTemp >= settings.GpuTempWarnC) {
-                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C", gpuTemp), ColAmberAccent, ColAmberBg));
+                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C", gpuTemp), ColAmberAccent, ColAmberBg, "gpu_temp"));
                                 }
 
                                 if (hwPwrBrk) {
-                                    hwAlerts.Add(new AlertLine("GPU PWR BRAKE", ColRedAccent, ColRedBg));
+                                    hwAlerts.Add(new AlertLine("GPU PWR BRAKE", ColRedAccent, ColRedBg, "gpu_pwr"));
                                 }
 
                                 float cpuPct, freqPct, queueLen;
@@ -1556,7 +1630,7 @@ namespace ZeroHookHUD {
                                 else cpuThrottleTicks = 0;
 
                                 if (cpuThrottleTicks >= 2) {
-                                    hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "CPU THROT {0:F0}%", freqPct), ColRedAccent, ColRedBg));
+                                    hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "CPU THROT {0:F0}%", freqPct), ColRedAccent, ColRedBg, "cpu_throt"));
                                 }
 
                                 int starveThreshold = Math.Max(16, (int)(cpuMon.LogicalCores * 1.5));
@@ -1564,15 +1638,22 @@ namespace ZeroHookHUD {
                                 else cpuStarveTicks = 0;
 
                                 if (cpuStarveTicks >= 3) {
-                                    hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "CPU QUEUE {0:F0}", queueLen), ColAmberAccent, ColAmberBg));
+                                    hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "CPU QUEUE {0:F0}", queueLen), ColAmberAccent, ColAmberBg, "cpu_queue"));
                                 }
 
                                 uint ramPct; double ramUsedGB, ramTotalGB, ramAvailGB;
                                 if (HardwareNative.GetSystemMemory(out ramPct, out ramUsedGB, out ramTotalGB, out ramAvailGB)) {
                                     if (ramPct >= 94 || ramAvailGB < 2.0) {
-                                        hwAlerts.Add(new AlertLine(string.Format("RAM {0}% PAGE", ramPct), ColRedAccent, ColRedBg));
+                                        hwAlerts.Add(new AlertLine(string.Format("RAM {0}% PAGE", ramPct), ColRedAccent, ColRedBg, "ram_page"));
                                     } else if (ramPct >= 90 || ramAvailGB < 3.0) {
-                                        hwAlerts.Add(new AlertLine(string.Format("RAM {0}%", ramPct), ColAmberAccent, ColAmberBg));
+                                        hwAlerts.Add(new AlertLine(string.Format("RAM {0}%", ramPct), ColAmberAccent, ColAmberBg, "ram_warn"));
+                                    }
+                                }
+
+                                if (isGameActive && hwAlerts.Count > 0) {
+                                    string game = fpsTracker.CurrentGameName;
+                                    foreach (var al in hwAlerts) {
+                                        sessionLog.Record(al.CategoryKey, al.Text, al.Accent, game);
                                     }
                                 }
 
