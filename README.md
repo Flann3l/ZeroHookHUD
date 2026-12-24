@@ -44,7 +44,10 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 ## Requirements
 
 - **OS:** Windows 10 / 11 (64-bit)
-- **GPU:** NVIDIA GPU with standard drivers (`nvml.dll` included with NVIDIA drivers)
+- **GPU:**
+  - **NVIDIA:** Full telemetry via standard drivers (`nvml.dll`) — VRAM, spill, GPU temp, thermal & power-brake throttling.
+  - **AMD Radeon:** Full telemetry via standard Adrenalin drivers (`atiadlxx.dll` + DXGI/WDDM) — VRAM, spill, GPU edge/hotspot temp & thermal throttling.
+  - **Intel Arc / iGPU (Universal Fallback):** DXGI/WDDM VRAM + spill, ETW FPS, CPU throttling/contention, and RAM pressure.
 - **Privileges:** Administrator rights (required by Windows to subscribe to real-time kernel ETW `DxgKrnl` Present events)
 
 ## Quick Start

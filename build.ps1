@@ -34,6 +34,7 @@ Write-Host "Building ZeroHookHUD.exe..." -ForegroundColor Cyan
     /reference:Microsoft.CSharp.dll `
     /out:"$hudExe" `
     (Join-Path $srcDir 'ZeroHookHUD.cs') `
+    (Join-Path $srcDir 'GpuTelemetry.cs') `
     (Join-Path $srcDir 'SettingsForm.cs')
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile ZeroHookHUD.exe" }
 

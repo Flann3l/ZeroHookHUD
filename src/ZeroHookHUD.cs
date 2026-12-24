@@ -1295,27 +1295,11 @@ namespace ZeroHookHUD {
                     return 0;
                 }
 
-                int nvmlErr;
-                try {
-                    nvmlErr = HardwareNative.nvmlInit_v2();
-                } catch (Exception ex) {
-                    LogError("NVML init failed (NVIDIA driver required)", ex);
-                    MessageBox.Show("ZeroHookHUD requires an NVIDIA GPU with standard drivers (nvml.dll).", "ZeroHookHUD", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return 1;
-                }
-                if (nvmlErr != 0) return nvmlErr;
-
-                IntPtr gpuHandle;
-                nvmlErr = HardwareNative.nvmlDeviceGetHandleByIndex_v2(0, out gpuHandle);
-                if (nvmlErr != 0) {
-                    HardwareNative.nvmlShutdown();
-                    return nvmlErr;
-                }
-
                 HudOverlayForm.EnablePerMonitorDpi();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                using (var gpu = GpuTelemetryFactory.Create())
                 using (var appIcon = AppIconFactory.CreateHudIcon(32))
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName))
                 using (var fpsTracker = new EtwFpsTracker())
@@ -1566,17 +1550,10 @@ namespace ZeroHookHUD {
 
                             if ((tickCount % 4) == 0) {
                                 var hwAlerts = new List<AlertLine>();
+                                var gSnap = gpu.Sample();
 
-                                HardwareNative.nvmlMemory_t mem;
-                                int r = HardwareNative.nvmlDeviceGetMemoryInfo(gpuHandle, out mem);
-                                double usedGB = 0, totalGB = 0, freeMB = 0, vramPct = 0;
-                                if (r == 0 && mem.total > 0) {
-                                    usedGB  = mem.used  / 1073741824.0;
-                                    totalGB = mem.total / 1073741824.0;
-                                    freeMB  = mem.free  / 1048576.0;
-                                    vramPct = (mem.used * 100.0) / mem.total;
-
-                                    if (vramPct >= (settings.WarnVramPct - 2)) {
+                                if (gSnap.HasVram) {
+                                    if (gSnap.VramPct >= (settings.WarnVramPct - 2)) {
                                         if ((DateTime.Now - lastEvictCheck).TotalSeconds >= 4) {
                                             double totEvict, maxEvict;
                                             EvictionProbe.QueryEviction(out totEvict, out maxEvict);
@@ -1587,39 +1564,31 @@ namespace ZeroHookHUD {
                                         cachedMaxEvictMB = 0.0;
                                     }
 
-                                    bool isSpilling = (vramPct >= settings.CritVramPct) || (freeMB < 700) || (cachedMaxEvictMB >= settings.SpillEvictMB);
-                                    bool isWarning  = (!isSpilling) && (vramPct >= settings.WarnVramPct);
+                                    bool isSpilling = (gSnap.VramPct >= settings.CritVramPct) || (gSnap.FreeMB < 700) || (cachedMaxEvictMB >= settings.SpillEvictMB);
+                                    bool isWarning  = (!isSpilling) && (gSnap.VramPct >= settings.WarnVramPct);
 
                                     if (isSpilling || isWarning) vramAlerting = true;
-                                    else if (vramPct < (settings.WarnVramPct - 3) && cachedMaxEvictMB < 50) vramAlerting = false;
+                                    else if (gSnap.VramPct < (settings.WarnVramPct - 3) && cachedMaxEvictMB < 50) vramAlerting = false;
 
                                     if (isSpilling) {
                                         bool hasEvict = cachedMaxEvictMB >= settings.SpillEvictMB;
                                         string txt = hasEvict
-                                            ? string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}% SPILL", vramPct)
-                                            : string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct);
+                                            ? string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}% SPILL", gSnap.VramPct)
+                                            : string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", gSnap.VramPct);
                                         hwAlerts.Add(new AlertLine(txt, ColRedAccent, ColRedBg, hasEvict ? "vram_spill" : "vram_crit"));
                                     } else if (isWarning || vramAlerting) {
-                                        hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", vramPct), ColAmberAccent, ColAmberBg, "vram_warn"));
+                                        hwAlerts.Add(new AlertLine(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", gSnap.VramPct), ColAmberAccent, ColAmberBg, "vram_warn"));
                                     }
                                 }
 
-                                uint gpuTemp = 0;
-                                ulong throttleMask = 0;
-                                HardwareNative.nvmlDeviceGetTemperature(gpuHandle, 0, out gpuTemp);
-                                HardwareNative.nvmlDeviceGetCurrentClocksThrottleReasons(gpuHandle, out throttleMask);
-
-                                bool hwThermal = (throttleMask & HardwareNative.THROTTLE_HW_THERMAL) != 0;
-                                bool swThermal = (throttleMask & HardwareNative.THROTTLE_SW_THERMAL) != 0;
-                                bool hwPwrBrk  = (throttleMask & HardwareNative.THROTTLE_HW_POWER_BRAKE) != 0;
-
-                                if (hwThermal || swThermal) {
-                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", gpuTemp), ColRedAccent, ColRedBg, "gpu_throt"));
-                                } else if (gpuTemp >= settings.GpuTempWarnC) {
-                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C", gpuTemp), ColAmberAccent, ColAmberBg, "gpu_temp"));
+                                if (gSnap.ThermalThrottle) {
+                                    string tTxt = gSnap.HasTemp ? string.Format("GPU {0}\u00B0C THROT", gSnap.TempC) : "GPU THROT";
+                                    hwAlerts.Add(new AlertLine(tTxt, ColRedAccent, ColRedBg, "gpu_throt"));
+                                } else if (gSnap.HasTemp && gSnap.TempC >= settings.GpuTempWarnC) {
+                                    hwAlerts.Add(new AlertLine(string.Format("GPU {0}\u00B0C", gSnap.TempC), ColAmberAccent, ColAmberBg, "gpu_temp"));
                                 }
 
-                                if (hwPwrBrk) {
+                                if (gSnap.PowerBrake) {
                                     hwAlerts.Add(new AlertLine("GPU PWR BRAKE", ColRedAccent, ColRedBg, "gpu_pwr"));
                                 }
 
@@ -1658,8 +1627,22 @@ namespace ZeroHookHUD {
                                 }
 
                                 cachedHwAlerts = hwAlerts;
-                                lastTipSummary = string.Format(CultureInfo.InvariantCulture, "VRAM {0:F1}/{1:F1}G ({2:F0}%) | GPU {3}\u00B0C | RAM {4}%", usedGB, totalGB, vramPct, gpuTemp, ramPct);
-                                cachedStatsLine = new AlertLine(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}% \u00B7 GPU {1}\u00B0C \u00B7 RAM {2}%", vramPct, gpuTemp, ramPct), ColGreenAccent, ColGreenBg);
+
+                                var tipParts = new List<string>();
+                                var statParts = new List<string>();
+                                if (gSnap.HasVram) {
+                                    tipParts.Add(string.Format(CultureInfo.InvariantCulture, "VRAM {0:F1}/{1:F1}G ({2:F0}%)", gSnap.UsedGB, gSnap.TotalGB, gSnap.VramPct));
+                                    statParts.Add(string.Format(CultureInfo.InvariantCulture, "VRM {0:F0}%", gSnap.VramPct));
+                                }
+                                if (gSnap.HasTemp) {
+                                    tipParts.Add(string.Format("GPU {0}\u00B0C", gSnap.TempC));
+                                    statParts.Add(string.Format("GPU {0}\u00B0C", gSnap.TempC));
+                                }
+                                tipParts.Add(string.Format("RAM {0}%", ramPct));
+                                statParts.Add(string.Format("RAM {0}%", ramPct));
+
+                                lastTipSummary = string.Join(" | ", tipParts.ToArray());
+                                cachedStatsLine = new AlertLine(string.Join(" \u00B7 ", statParts.ToArray()), ColGreenAccent, ColGreenBg);
                             }
 
                             tickCount++;
@@ -1702,7 +1685,6 @@ namespace ZeroHookHUD {
                         try { if (hotkeyHost != null) hotkeyHost.Dispose(); } catch {}
                         try { tray.Visible = false; } catch {}
                         try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Dispose(); } catch {}
-                        try { HardwareNative.nvmlShutdown(); } catch {}
                     }
                 }
             }
