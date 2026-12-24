@@ -16,7 +16,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ZeroHookHUD")]
-[assembly: AssemblyDescription("Zero-injection ETW FPS counter & alert-only hardware watchdog")]
+[assembly: AssemblyDescription("Minimal FPS counter with live alerts for performance degradation")]
 [assembly: AssemblyProduct("ZeroHookHUD")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]

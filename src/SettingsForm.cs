@@ -572,7 +572,7 @@ namespace ZeroHookHUD {
             });
 
             this.Controls.Add(new Label {
-                Text = "Zero-injection ETW FPS counter & alert-only hardware watchdog",
+                Text = "Minimal FPS counter with live alerts for performance degradation",
                 Font = _fSub,
                 ForeColor = _cMuted,
                 AutoSize = true,
