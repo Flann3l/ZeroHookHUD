@@ -656,12 +656,32 @@ namespace ZeroHookHUD {
             cardHk.Controls.Add(_btnBindMode);
             UpdateBindButtons();
 
-            // Card 4: Alert Thresholds (3 modern sliders)
+            // Card 4: Alert Thresholds (3 modern sliders + Alert Guide button)
             int cardThreshY = cardHkY + cardHkH + S(12);
             int cardThreshH = S(92);
             var cardThresh = NewCard(pad, cardThreshY, cardW, cardThreshH);
             this.Controls.Add(cardThresh);
             AddSectionHeader(cardThresh, "ALERT THRESHOLDS");
+
+            int guideW = S(118);
+            var btnGuide = new RoundedButton {
+                Text = "? Alert Guide",
+                Font = _fSec,
+                Radius = S(6),
+                FillColor = _cInputBg,
+                HoverFillColor = _cBtnHov,
+                BorderColor = _cBorder,
+                HoverBorderColor = _cAccent,
+                TextColor = _cMuted,
+                Size = new Size(guideW, S(22)),
+                Location = new Point(cardW - S(16) - guideW, S(9))
+            };
+            btnGuide.Click += (s, e) => {
+                using (var guide = new AlertGuideForm(_dpiScale, _settings, this.Icon)) {
+                    guide.ShowDialog(this);
+                }
+            };
+            cardThresh.Controls.Add(btnGuide);
 
             int thGap = S(18);
             int thW   = (cardW - S(32) - thGap * 2) / 3;
@@ -1003,6 +1023,159 @@ namespace ZeroHookHUD {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 _fTitle.Dispose(); _fSub.Dispose(); _fSec.Dispose(); _fBody.Dispose(); _fVal.Dispose(); _fBtn.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal class AlertGuideForm : Form {
+        private readonly double _scale;
+        private readonly Font _fTitle = new Font("Segoe UI Semibold", 13f, FontStyle.Regular);
+        private readonly Font _fSub   = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fBadge = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular);
+        private readonly Font _fDesc  = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+
+        private int S(double v) { return (int)Math.Round(v * _scale); }
+
+        public AlertGuideForm(double dpiScale, AppSettings settings, Icon icon) {
+            _scale = dpiScale;
+            if (icon != null) this.Icon = icon;
+
+            Color cBg     = Color.FromArgb(15, 18, 24);
+            Color cCard   = Color.FromArgb(23, 27, 36);
+            Color cBorder = Color.FromArgb(40, 47, 62);
+            Color cText   = Color.FromArgb(232, 236, 242);
+            Color cMuted  = Color.FromArgb(148, 160, 180);
+            Color cAmber  = Color.FromArgb(245, 176, 65);
+            Color cRed    = Color.FromArgb(242, 112, 112);
+
+            int winW  = S(540);
+            int pad   = S(20);
+            int cardW = winW - pad * 2;
+
+            this.Text = "ZeroHookHUD — Alert Guide";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = cBg;
+            this.ForeColor = cText;
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.KeyPreview = true;
+            this.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) this.Close(); };
+            this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
+
+            this.Controls.Add(new Label {
+                Text = "What Each Alert Means",
+                Font = _fTitle,
+                ForeColor = cText,
+                AutoSize = true,
+                Location = new Point(pad, S(14))
+            });
+
+            this.Controls.Add(new Label {
+                Text = "Normal 100% GPU or CPU load never triggers alerts. Badges appear only for real bottlenecks.",
+                Font = _fSub,
+                ForeColor = cMuted,
+                AutoSize = true,
+                Location = new Point(pad, S(42))
+            });
+
+            var rows = new[] {
+                Tuple.Create(string.Format("VRM {0}%", settings.WarnVramPct),         cAmber, "VRAM usage reached your Warning threshold."),
+                Tuple.Create(string.Format("VRM {0}%", settings.CritVramPct),         cRed,   "VRAM reached Critical threshold or under 700 MB free."),
+                Tuple.Create(string.Format("VRM {0}% SPILL", Math.Min(99, settings.CritVramPct + 2)), cRed, "Dedicated VRAM is spilling into system RAM (>= 100 MB evicted)."),
+                Tuple.Create(string.Format("GPU {0}\u00B0C", settings.GpuTempWarnC),  cAmber, "GPU temperature reached your Temp Warning threshold."),
+                Tuple.Create(string.Format("GPU {0}\u00B0C THROT", settings.GpuTempWarnC + 4), cRed, "NVIDIA NVML reports active SW or HW thermal throttling."),
+                Tuple.Create("GPU PWR BRAKE",                                         cRed,   "NVIDIA hardware power-brake is capping GPU clocks."),
+                Tuple.Create("CPU THROT 82%",                                         cRed,   "CPU frequency < 88% of base while load >= 60% for >= 4s."),
+                Tuple.Create("CPU QUEUE 28",                                          cAmber, "Thread starvation (queue >= 1.5x logical cores for >= 6s)."),
+                Tuple.Create("RAM 90%",                                               cAmber, "System RAM >= 90% used or under 3 GB available."),
+                Tuple.Create("RAM 95% PAGE",                                          cRed,   "System RAM >= 94% or under 2 GB free (likely paging to disk).")
+            };
+
+            int rowH  = S(32);
+            int cardY = S(68);
+            int cardH = S(16) + rows.Length * rowH;
+
+            var card = new RoundedPanel {
+                Location = new Point(pad, cardY),
+                Size = new Size(cardW, cardH),
+                BackColor = cCard,
+                FillColor = cCard,
+                BorderColor = cBorder,
+                Radius = S(10)
+            };
+            card.Paint += (s, e) => {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+                int badgeW = S(132);
+                int badgeH = S(22);
+                int y = S(8);
+
+                using (var descBr = new SolidBrush(Color.FromArgb(212, 218, 228)))
+                using (var divPen = new Pen(Color.FromArgb(34, 40, 54), 1f))
+                using (var sfC = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
+                    for (int i = 0; i < rows.Length; i++) {
+                        var row = rows[i];
+                        Color accent = row.Item2;
+                        Color pillBg = (accent == cRed) ? Color.FromArgb(46, 22, 26) : Color.FromArgb(44, 34, 18);
+
+                        var bRect = new RectangleF(S(14), y + (rowH - badgeH) / 2f, badgeW, badgeH);
+                        using (var bp = UiDraw.RoundedRect(bRect, S(6)))
+                        using (var bBr = new SolidBrush(pillBg))
+                        using (var bPen = new Pen(Color.FromArgb(110, accent), 1f)) {
+                            g.FillPath(bBr, bp);
+                            g.DrawPath(bPen, bp);
+                        }
+
+                        float dotD = S(6);
+                        using (var dBr = new SolidBrush(accent)) {
+                            g.FillEllipse(dBr, bRect.X + S(8), bRect.Y + (badgeH - dotD) / 2f, dotD, dotD);
+                        }
+                        using (var tBr = new SolidBrush(accent)) {
+                            g.DrawString(row.Item1, _fBadge, tBr, new RectangleF(bRect.X + S(19), bRect.Y, badgeW - S(22), badgeH), sfC);
+                        }
+
+                        var dRect = new RectangleF(S(14) + badgeW + S(12), y, cardW - badgeW - S(38), rowH);
+                        g.DrawString(row.Item3, _fDesc, descBr, dRect, sfC);
+
+                        if (i < rows.Length - 1) {
+                            g.DrawLine(divPen, S(14), y + rowH, cardW - S(14), y + rowH);
+                        }
+                        y += rowH;
+                    }
+                }
+            };
+            this.Controls.Add(card);
+
+            int btnY = cardY + cardH + S(14);
+            int btnW = S(104);
+            int btnH = S(34);
+            var btnClose = new RoundedButton {
+                Text = "Close",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = Color.FromArgb(34, 158, 104),
+                HoverFillColor = Color.FromArgb(44, 180, 120),
+                BorderColor = Color.FromArgb(80, 96, 224, 160),
+                HoverBorderColor = Color.FromArgb(52, 199, 132),
+                TextColor = Color.White,
+                Size = new Size(btnW, btnH),
+                Location = new Point(winW - pad - btnW, btnY)
+            };
+            btnClose.Click += (s, e) => this.Close();
+            this.Controls.Add(btnClose);
+
+            this.ClientSize = new Size(winW, btnY + btnH + S(18));
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _fTitle.Dispose(); _fSub.Dispose(); _fBadge.Dispose(); _fDesc.Dispose(); _fBtn.Dispose();
             }
             base.Dispose(disposing);
         }
