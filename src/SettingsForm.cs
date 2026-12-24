@@ -180,6 +180,7 @@ namespace ZeroHookHUD {
                 g.FillPath(fill, path);
                 g.DrawPath(pen, path);
             }
+            base.OnPaint(e);
         }
     }
 
