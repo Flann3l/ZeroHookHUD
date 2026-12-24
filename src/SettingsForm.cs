@@ -414,15 +414,16 @@ namespace ZeroHookHUD {
             using (var bg = new SolidBrush(bgCol)) g.FillRectangle(bg, this.ClientRectangle);
 
             float textH = S(18);
+            string valStr = _value + _suffix;
+            float valW = g.MeasureString(valStr, _valFont).Width + S(4);
             using (var lblBr = new SolidBrush(Color.FromArgb(148, 160, 180)))
-            using (var sfL = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
-                g.DrawString(this.Text, _labelFont, lblBr, new RectangleF(0, 0, this.Width * 0.65f, textH), sfL);
+            using (var sfL = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter }) {
+                g.DrawString(this.Text, _labelFont, lblBr, new RectangleF(0, 0, Math.Max(10f, this.Width - valW), textH), sfL);
             }
 
-            string valStr = _value + _suffix;
             using (var valBr = new SolidBrush(Color.FromArgb(232, 236, 242)))
-            using (var sfR = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center }) {
-                g.DrawString(valStr, _valFont, valBr, new RectangleF(this.Width * 0.45f, 0, this.Width * 0.55f, textH), sfR);
+            using (var sfR = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap }) {
+                g.DrawString(valStr, _valFont, valBr, new RectangleF(this.Width - valW, 0, valW, textH), sfR);
             }
 
             float pad    = S(7);
@@ -664,9 +665,9 @@ namespace ZeroHookHUD {
 
             int thGap = S(18);
             int thW   = (cardW - S(32) - thGap * 2) / 3;
-            _sldVramWarn = AddSlider(cardThresh, "VRAM Warn", "%",       50,  98, 1, _settings.WarnVramPct,  S(16),                  S(38), thW);
-            _sldVramCrit = AddSlider(cardThresh, "VRAM Crit", "%",       55,  99, 1, _settings.CritVramPct,  S(16) + (thW + thGap),  S(38), thW);
-            _sldGpuTemp  = AddSlider(cardThresh, "GPU Temp",  "\u00B0C", 60, 100, 1, _settings.GpuTempWarnC, S(16) + (thW + thGap)*2, S(38), thW);
+            _sldVramWarn = AddSlider(cardThresh, "VRAM Warning",  "%",       50,  98, 1, _settings.WarnVramPct,  S(16),                   S(38), thW);
+            _sldVramCrit = AddSlider(cardThresh, "VRAM Critical", "%",       55,  99, 1, _settings.CritVramPct,  S(16) + (thW + thGap),   S(38), thW);
+            _sldGpuTemp  = AddSlider(cardThresh, "GPU Temp",      "\u00B0C", 60, 100, 1, _settings.GpuTempWarnC, S(16) + (thW + thGap)*2, S(38), thW);
 
             EventHandler onDraftChanged = (s, e) => RefreshTestIfActive();
             _togShowFps.CheckedChanged     += onDraftChanged;
