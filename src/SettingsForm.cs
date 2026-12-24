@@ -1,0 +1,883 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Windows.Forms;
+
+namespace ZeroHookHUD {
+    internal static class UiDraw {
+        public static GraphicsPath RoundedRect(RectangleF bounds, float radius) {
+            float d = Math.Min(radius * 2f, Math.Min(bounds.Width, bounds.Height));
+            var path = new GraphicsPath();
+            if (d <= 0.5f) {
+                path.AddRectangle(bounds);
+                return path;
+            }
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    internal class RoundedPanel : Panel {
+        public Color FillColor   { get; set; }
+        public Color BorderColor { get; set; }
+        public float Radius      { get; set; }
+
+        public RoundedPanel() {
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FillColor   = Color.FromArgb(24, 28, 37);
+            BorderColor = Color.FromArgb(42, 49, 64);
+            Radius      = 10f;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) {
+            Color parentBg = (this.Parent != null) ? this.Parent.BackColor : Color.FromArgb(15, 18, 24);
+            using (var br = new SolidBrush(parentBg)) {
+                e.Graphics.FillRectangle(br, this.ClientRectangle);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new RectangleF(0.5f, 0.5f, this.Width - 1.5f, this.Height - 1.5f);
+            using (var path = UiDraw.RoundedRect(rect, Radius))
+            using (var fill = new SolidBrush(FillColor))
+            using (var pen  = new Pen(BorderColor, 1f)) {
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+            }
+        }
+    }
+
+    internal class RoundedButton : Control {
+        public Color FillColor        { get; set; }
+        public Color HoverFillColor   { get; set; }
+        public Color BorderColor      { get; set; }
+        public Color HoverBorderColor { get; set; }
+        public Color TextColor        { get; set; }
+        public float Radius           { get; set; }
+
+        private bool _hover;
+        private bool _pressed;
+
+        public RoundedButton() {
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            this.Cursor = Cursors.Hand;
+            FillColor        = Color.FromArgb(20, 24, 32);
+            HoverFillColor   = Color.FromArgb(32, 38, 50);
+            BorderColor      = Color.FromArgb(46, 54, 70);
+            HoverBorderColor = Color.FromArgb(72, 84, 108);
+            TextColor        = Color.FromArgb(232, 236, 242);
+            Radius           = 7f;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true;  this.Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; this.Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; this.Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; this.Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Color parentBg = (this.Parent != null) ? this.Parent.BackColor : Color.FromArgb(24, 28, 37);
+            using (var bg = new SolidBrush(parentBg)) g.FillRectangle(bg, this.ClientRectangle);
+
+            Color fill = _pressed ? HoverFillColor : (_hover ? HoverFillColor : FillColor);
+            Color bdr  = _hover ? HoverBorderColor : BorderColor;
+
+            var rect = new RectangleF(0.5f, 0.5f, this.Width - 1.5f, this.Height - 1.5f);
+            using (var path = UiDraw.RoundedRect(rect, Radius))
+            using (var br = new SolidBrush(fill))
+            using (var pen = new Pen(bdr, 1f)) {
+                g.FillPath(br, path);
+                if (bdr.A > 0) g.DrawPath(pen, path);
+            }
+
+            using (var tbr = new SolidBrush(TextColor))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter }) {
+                g.DrawString(this.Text, this.Font, tbr, new RectangleF(4, 0, this.Width - 8, this.Height), sf);
+            }
+        }
+    }
+
+    internal class ToggleRow : Control {
+        private bool _checked;
+        private bool _hover;
+        private readonly double _scale;
+
+        public event EventHandler CheckedChanged;
+
+        public bool Checked {
+            get { return _checked; }
+            set {
+                if (_checked != value) {
+                    _checked = value;
+                    this.Invalidate();
+                    if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public ToggleRow(string text, bool initialChecked, double scale, Font font) {
+            _scale = scale;
+            _checked = initialChecked;
+            this.Text = text;
+            this.Font = font;
+            this.Cursor = Cursors.Hand;
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        private float S(double v) { return (float)(v * _scale); }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true;  this.Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; this.Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Color cardBg = (this.Parent != null) ? this.Parent.BackColor : Color.FromArgb(24, 28, 37);
+            using (var bg = new SolidBrush(cardBg)) g.FillRectangle(bg, this.ClientRectangle);
+
+            if (_hover) {
+                var hovRect = new RectangleF(0, 1, this.Width - 1, this.Height - 2);
+                using (var hp = UiDraw.RoundedRect(hovRect, S(6)))
+                using (var hbr = new SolidBrush(Color.FromArgb(18, 255, 255, 255))) {
+                    g.FillPath(hbr, hp);
+                }
+            }
+
+            float swW = S(36);
+            float swH = S(19);
+            float swX = this.Width - swW - S(6);
+            float swY = (this.Height - swH) / 2f;
+
+            using (var tbr = new SolidBrush(Color.FromArgb(228, 233, 240)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter }) {
+                g.DrawString(this.Text, this.Font, tbr, new RectangleF(S(6), 0, swX - S(14), this.Height), sf);
+            }
+
+            Color trackCol = _checked ? Color.FromArgb(36, 168, 110) : Color.FromArgb(46, 53, 68);
+            Color borderCol = _checked ? Color.FromArgb(64, 208, 142) : Color.FromArgb(66, 75, 96);
+            using (var trackPath = UiDraw.RoundedRect(new RectangleF(swX, swY, swW, swH), swH / 2f))
+            using (var trackBr = new SolidBrush(trackCol))
+            using (var trackPen = new Pen(borderCol, 1f)) {
+                g.FillPath(trackBr, trackPath);
+                g.DrawPath(trackPen, trackPath);
+            }
+
+            float knobPad = S(2.5);
+            float knobD   = swH - knobPad * 2f;
+            float knobX   = _checked ? (swX + swW - knobD - knobPad) : (swX + knobPad);
+            float knobY   = swY + knobPad;
+            using (var knobBr = new SolidBrush(_checked ? Color.White : Color.FromArgb(185, 194, 210))) {
+                g.FillEllipse(knobBr, knobX, knobY, knobD, knobD);
+            }
+        }
+    }
+
+    internal class ModernSlider : Control {
+        private int _min;
+        private int _max;
+        private int _step;
+        private int _value;
+        private bool _dragging;
+        private bool _hover;
+        private readonly double _scale;
+        private readonly string _suffix;
+        private readonly Font _labelFont;
+        private readonly Font _valFont;
+
+        public event EventHandler ValueChanged;
+
+        public int Value {
+            get { return _value; }
+            set {
+                int snapped = Snap(value);
+                if (_value != snapped) {
+                    _value = snapped;
+                    this.Invalidate();
+                    if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public ModernSlider(string label, string suffix, int min, int max, int step, int initialVal, double scale, Font labelFont, Font valFont) {
+            _min = min;
+            _max = max;
+            _step = Math.Max(1, step);
+            _suffix = suffix ?? "";
+            _scale = scale;
+            _labelFont = labelFont;
+            _valFont = valFont;
+            _value = Snap(initialVal);
+            this.Text = label;
+            this.Cursor = Cursors.Hand;
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        private float S(double v) { return (float)(v * _scale); }
+
+        private int Snap(int v) {
+            if (v < _min) v = _min;
+            if (v > _max) v = _max;
+            int offset = v - _min;
+            int snapped = _min + (int)Math.Round((double)offset / _step) * _step;
+            return Math.Max(_min, Math.Min(_max, snapped));
+        }
+
+        private void UpdateFromX(int mouseX) {
+            float pad = S(7);
+            float trackW = Math.Max(1f, this.Width - pad * 2f);
+            double ratio = Math.Max(0.0, Math.Min(1.0, (mouseX - pad) / trackW));
+            Value = _min + (int)Math.Round(ratio * (_max - _min));
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true;  this.Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; this.Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e) {
+            if (e.Button == MouseButtons.Left) {
+                _dragging = true;
+                this.Capture = true;
+                UpdateFromX(e.X);
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) {
+            if (_dragging) UpdateFromX(e.X);
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) {
+            if (_dragging) {
+                _dragging = false;
+                this.Capture = false;
+                this.Invalidate();
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e) {
+            Value = _value + (e.Delta > 0 ? _step : -_step);
+            base.OnMouseWheel(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Color bgCol = (this.Parent != null) ? this.Parent.BackColor : Color.FromArgb(24, 28, 37);
+            using (var bg = new SolidBrush(bgCol)) g.FillRectangle(bg, this.ClientRectangle);
+
+            float textH = S(18);
+            using (var lblBr = new SolidBrush(Color.FromArgb(148, 160, 180)))
+            using (var sfL = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
+                g.DrawString(this.Text, _labelFont, lblBr, new RectangleF(0, 0, this.Width * 0.65f, textH), sfL);
+            }
+
+            string valStr = _value + _suffix;
+            using (var valBr = new SolidBrush(Color.FromArgb(232, 236, 242)))
+            using (var sfR = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center }) {
+                g.DrawString(valStr, _valFont, valBr, new RectangleF(this.Width * 0.45f, 0, this.Width * 0.55f, textH), sfR);
+            }
+
+            float pad    = S(7);
+            float trackH = S(4.5);
+            float trackY = textH + S(11);
+            float trackW = Math.Max(4f, this.Width - pad * 2f);
+            float pct    = (_max > _min) ? (float)(_value - _min) / (_max - _min) : 0f;
+            float fillW  = trackW * pct;
+
+            using (var trPath = UiDraw.RoundedRect(new RectangleF(pad, trackY, trackW, trackH), trackH / 2f))
+            using (var trBr = new SolidBrush(Color.FromArgb(14, 17, 23))) {
+                g.FillPath(trBr, trPath);
+            }
+
+            if (fillW > 1f) {
+                using (var flPath = UiDraw.RoundedRect(new RectangleF(pad, trackY, Math.Max(trackH, fillW), trackH), trackH / 2f))
+                using (var flBr = new SolidBrush(Color.FromArgb(52, 199, 132))) {
+                    g.FillPath(flBr, flPath);
+                }
+            }
+
+            float thumbD = (_hover || _dragging) ? S(13.5) : S(12);
+            float thumbX = pad + fillW - thumbD / 2f;
+            float thumbY = trackY + trackH / 2f - thumbD / 2f;
+
+            if (_hover || _dragging) {
+                float haloD = thumbD + S(5);
+                using (var haloBr = new SolidBrush(Color.FromArgb(45, 52, 199, 132))) {
+                    g.FillEllipse(haloBr, pad + fillW - haloD / 2f, trackY + trackH / 2f - haloD / 2f, haloD, haloD);
+                }
+            }
+
+            using (var thBr = new SolidBrush(Color.White))
+            using (var thPen = new Pen(Color.FromArgb(52, 199, 132), 1.5f)) {
+                g.FillEllipse(thBr, thumbX, thumbY, thumbD, thumbD);
+                g.DrawEllipse(thPen, thumbX, thumbY, thumbD, thumbD);
+            }
+        }
+    }
+
+    internal class SettingsForm : Form {
+        private readonly double _dpiScale = 1.0;
+        private readonly AppSettings _settings;
+        private readonly Action _onSettingsApplied;
+        private readonly Action<AppSettings> _onTestPreview;
+        private readonly Action _onUninstallExit;
+
+        private readonly Color _cBg        = Color.FromArgb(15, 18, 24);
+        private readonly Color _cCard      = Color.FromArgb(23, 27, 36);
+        private readonly Color _cBorder    = Color.FromArgb(40, 47, 62);
+        private readonly Color _cInputBg   = Color.FromArgb(16, 19, 26);
+        private readonly Color _cText      = Color.FromArgb(232, 236, 242);
+        private readonly Color _cMuted     = Color.FromArgb(146, 158, 178);
+        private readonly Color _cAccent    = Color.FromArgb(52, 199, 132);
+        private readonly Color _cAccentBtn = Color.FromArgb(34, 158, 104);
+        private readonly Color _cAccentHov = Color.FromArgb(44, 180, 120);
+        private readonly Color _cDangerBg  = Color.FromArgb(40, 22, 26);
+        private readonly Color _cDangerHov = Color.FromArgb(58, 28, 34);
+        private readonly Color _cDangerFg  = Color.FromArgb(242, 112, 112);
+        private readonly Color _cBtnHov    = Color.FromArgb(34, 40, 52);
+
+        private readonly Font _fTitle = new Font("Segoe UI Semibold", 15f, FontStyle.Regular);
+        private readonly Font _fSub   = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fSec   = new Font("Segoe UI Semibold", 8.25f, FontStyle.Regular);
+        private readonly Font _fBody  = new Font("Segoe UI", 9.25f, FontStyle.Regular);
+        private readonly Font _fVal   = new Font("Segoe UI Semibold", 8.75f, FontStyle.Regular);
+        private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+
+        private ToggleRow _togShowFps;
+        private ToggleRow _togAlwaysStats;
+        private ToggleRow _togAutoStart;
+        private ToggleRow _togShortcut;
+        private string _selectedCorner;
+        private readonly Dictionary<string, RoundedButton> _cornerButtons = new Dictionary<string, RoundedButton>();
+        private string _bindOverlay;
+        private string _bindMode;
+        private RoundedButton _btnBindOverlay;
+        private RoundedButton _btnBindMode;
+        private int _capturingSlot = 0;
+        private ModernSlider _sldOffsetX;
+        private ModernSlider _sldOffsetY;
+        private ModernSlider _sldOpacity;
+        private ModernSlider _sldUiScale;
+        private ModernSlider _sldVramWarn;
+        private ModernSlider _sldVramCrit;
+        private ModernSlider _sldGpuTemp;
+        private RoundedButton _btnTest;
+        private Label _lblStatus;
+        private bool _syncing;
+        private bool _testing;
+
+        private int S(double v) { return (int)Math.Round(v * _dpiScale); }
+
+        public SettingsForm(AppSettings settings, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit) {
+            _settings = settings;
+            _onSettingsApplied = onSettingsApplied;
+            _onTestPreview = onTestPreview;
+            _onUninstallExit = onUninstallExit;
+
+            try {
+                uint dpi = HudOverlayForm.GetDpiForSystem();
+                if (dpi >= 96 && dpi <= 288) _dpiScale = dpi / 96.0;
+            } catch {}
+
+            int winW  = S(572);
+            int pad   = S(22);
+            int cardW = winW - (pad * 2);
+
+            this.Text = "ZeroHookHUD";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.BackColor = _cBg;
+            this.ForeColor = _cText;
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.KeyPreview = true;
+            this.KeyDown += OnFormKeyDown;
+            this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
+            this.FormClosing += (s, e) => {
+                if (e.CloseReason == CloseReason.UserClosing) {
+                    e.Cancel = true;
+                    StopTestMode();
+                    this.Hide();
+                }
+            };
+
+            // Header with subtle accent dot
+            this.Paint += (s, e) => {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                float d = S(9);
+                using (var br = new SolidBrush(_cAccent)) {
+                    e.Graphics.FillEllipse(br, pad, S(24), d, d);
+                }
+            };
+
+            this.Controls.Add(new Label {
+                Text = "ZeroHookHUD",
+                Font = _fTitle,
+                ForeColor = _cText,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(pad + S(16), S(14))
+            });
+
+            this.Controls.Add(new Label {
+                Text = "Zero-injection ETW FPS counter & alert-only hardware watchdog",
+                Font = _fSub,
+                ForeColor = _cMuted,
+                AutoSize = true,
+                Location = new Point(pad, S(46))
+            });
+
+            // Card 1: Overlay & Startup (modern toggle switches)
+            int cardOptsY = S(76);
+            int cardOptsH = S(162);
+            var cardOpts = NewCard(pad, cardOptsY, cardW, cardOptsH);
+            this.Controls.Add(cardOpts);
+            AddSectionHeader(cardOpts, "OVERLAY & STARTUP");
+
+            _togShowFps     = AddToggleRow(cardOpts, "Show FPS counter while a game is in focus",                   S(36),  _settings.ShowFps);
+            _togAlwaysStats = AddToggleRow(cardOpts, "Always show compact VRAM / GPU / RAM stats (off = alert-only)", S(66),  _settings.ShowStatsAlways);
+            _togAutoStart   = AddToggleRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC)",        S(96),  SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
+            _togShortcut    = AddToggleRow(cardOpts, "Create Desktop shortcut",                                     S(126), File.Exists(AppSettings.DesktopLnk));
+
+            // Card 2: HUD Position & Appearance (rounded buttons + modern sliders)
+            int cardPosY = cardOptsY + cardOptsH + S(12);
+            int cardPosH = S(178);
+            var cardPos = NewCard(pad, cardPosY, cardW, cardPosH);
+            this.Controls.Add(cardPos);
+            AddSectionHeader(cardPos, "HUD POSITION & APPEARANCE");
+
+            _selectedCorner = AppSettings.NormalizeCorner(_settings.Corner);
+            string[] cornerKeys   = { "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
+            string[] cornerLabels = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
+            int cGap  = S(8);
+            int cBtnW = (cardW - S(32) - (cGap * 3)) / 4;
+            for (int i = 0; i < 4; i++) {
+                string key = cornerKeys[i];
+                var b = new RoundedButton {
+                    Text = cornerLabels[i],
+                    Font = _fSub,
+                    Radius = S(7),
+                    Size = new Size(cBtnW, S(28)),
+                    Location = new Point(S(16) + i * (cBtnW + cGap), S(38))
+                };
+                b.Click += (s, e) => {
+                    _selectedCorner = key;
+                    UpdateCornerButtons();
+                    RefreshTestIfActive();
+                };
+                cardPos.Controls.Add(b);
+                _cornerButtons[key] = b;
+            }
+            UpdateCornerButtons();
+
+            int slGap = S(22);
+            int slW   = (cardW - S(32) - slGap) / 2;
+            _sldOffsetX = AddSlider(cardPos, "Offset X", " px", 0,  400, 2, _settings.OffsetX,    S(16),           S(78),  slW);
+            _sldOffsetY = AddSlider(cardPos, "Offset Y", " px", 0,  400, 2, _settings.OffsetY,    S(16) + slW + slGap, S(78),  slW);
+            _sldOpacity = AddSlider(cardPos, "Opacity",  "%",  25,  100, 5, _settings.OpacityPct, S(16),           S(126), slW);
+            _sldUiScale = AddSlider(cardPos, "UI Scale", "%",  75,  150, 5, _settings.UiScalePct, S(16) + slW + slGap, S(126), slW);
+
+            // Card 3: Global Hotkeys
+            int cardHkY = cardPosY + cardPosH + S(12);
+            int cardHkH = S(96);
+            var cardHk = NewCard(pad, cardHkY, cardW, cardHkH);
+            this.Controls.Add(cardHk);
+            AddSectionHeader(cardHk, "GLOBAL HOTKEYS  ·  click to rebind, Esc to clear");
+
+            _bindOverlay = _settings.HotkeyToggleOverlay;
+            _bindMode    = _settings.HotkeyToggleMode;
+
+            int hkGap  = S(14);
+            int hkColW = (cardW - S(32) - hkGap) / 2;
+
+            cardHk.Controls.Add(new Label { Text = "Toggle Overlay (Hide / Show)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16), S(36)) });
+            _btnBindOverlay = new RoundedButton {
+                Font = _fVal, Radius = S(7),
+                Size = new Size(hkColW, S(30)), Location = new Point(S(16), S(56))
+            };
+            _btnBindOverlay.Click += (s, e) => BeginCapture(1);
+            cardHk.Controls.Add(_btnBindOverlay);
+
+            cardHk.Controls.Add(new Label { Text = "Switch Mode (Alert-Only / Full)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16) + hkColW + hkGap, S(36)) });
+            _btnBindMode = new RoundedButton {
+                Font = _fVal, Radius = S(7),
+                Size = new Size(hkColW, S(30)), Location = new Point(S(16) + hkColW + hkGap, S(56))
+            };
+            _btnBindMode.Click += (s, e) => BeginCapture(2);
+            cardHk.Controls.Add(_btnBindMode);
+            UpdateBindButtons();
+
+            // Card 4: Alert Thresholds (3 modern sliders)
+            int cardThreshY = cardHkY + cardHkH + S(12);
+            int cardThreshH = S(92);
+            var cardThresh = NewCard(pad, cardThreshY, cardW, cardThreshH);
+            this.Controls.Add(cardThresh);
+            AddSectionHeader(cardThresh, "ALERT THRESHOLDS");
+
+            int thGap = S(18);
+            int thW   = (cardW - S(32) - thGap * 2) / 3;
+            _sldVramWarn = AddSlider(cardThresh, "VRAM Warn", "%",       50,  98, 1, _settings.WarnVramPct,  S(16),                  S(38), thW);
+            _sldVramCrit = AddSlider(cardThresh, "VRAM Crit", "%",       55,  99, 1, _settings.CritVramPct,  S(16) + (thW + thGap),  S(38), thW);
+            _sldGpuTemp  = AddSlider(cardThresh, "GPU Temp",  "\u00B0C", 60, 100, 1, _settings.GpuTempWarnC, S(16) + (thW + thGap)*2, S(38), thW);
+
+            EventHandler onDraftChanged = (s, e) => RefreshTestIfActive();
+            _togShowFps.CheckedChanged     += onDraftChanged;
+            _togAlwaysStats.CheckedChanged += onDraftChanged;
+            _sldOffsetX.ValueChanged       += onDraftChanged;
+            _sldOffsetY.ValueChanged       += onDraftChanged;
+            _sldOpacity.ValueChanged       += onDraftChanged;
+            _sldUiScale.ValueChanged       += onDraftChanged;
+            _sldVramWarn.ValueChanged      += onDraftChanged;
+            _sldVramCrit.ValueChanged      += onDraftChanged;
+            _sldGpuTemp.ValueChanged       += onDraftChanged;
+
+            // Status line
+            int statusY = cardThreshY + cardThreshH + S(10);
+            _lblStatus = new Label {
+                Text = "Click 'Test HUD' to preview live changes before pressing Save & Apply.",
+                Font = _fSub,
+                ForeColor = _cMuted,
+                Size = new Size(cardW, S(20)),
+                Location = new Point(pad, statusY)
+            };
+            this.Controls.Add(_lblStatus);
+
+            // Footer Buttons (all smooth rounded)
+            int btnY = statusY + S(26);
+            int btnH = S(36);
+
+            var btnUninstall = new RoundedButton {
+                Text = "Uninstall",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = _cDangerBg,
+                HoverFillColor = _cDangerHov,
+                BorderColor = Color.FromArgb(110, 242, 112, 112),
+                HoverBorderColor = _cDangerFg,
+                TextColor = _cDangerFg,
+                Size = new Size(S(104), btnH),
+                Location = new Point(pad, btnY)
+            };
+            btnUninstall.Click += OnUninstallClick;
+            this.Controls.Add(btnUninstall);
+
+            int btnApplyW = S(148);
+            int btnTestW  = S(124);
+            int btnGap    = S(10);
+
+            _btnTest = new RoundedButton {
+                Text = "Test HUD",
+                Font = _fBtn,
+                Radius = S(8),
+                Size = new Size(btnTestW, btnH),
+                Location = new Point(winW - pad - btnApplyW - btnGap - btnTestW, btnY)
+            };
+            _btnTest.Click += (s, e) => {
+                _testing = !_testing;
+                UpdateTestButton();
+                if (_testing) {
+                    _onTestPreview(BuildDraftSettings());
+                    _lblStatus.ForeColor = _cAccent;
+                    _lblStatus.Text = "Live Test active — tweak any slider or toggle to preview before saving.";
+                } else {
+                    _onTestPreview(null);
+                    _lblStatus.ForeColor = _cMuted;
+                    _lblStatus.Text = "Test HUD stopped.";
+                }
+            };
+            UpdateTestButton();
+            this.Controls.Add(_btnTest);
+
+            var btnApply = new RoundedButton {
+                Text = "Save & Apply",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = _cAccentBtn,
+                HoverFillColor = _cAccentHov,
+                BorderColor = Color.FromArgb(80, 96, 224, 160),
+                HoverBorderColor = _cAccent,
+                TextColor = Color.White,
+                Size = new Size(btnApplyW, btnH),
+                Location = new Point(winW - pad - btnApplyW, btnY)
+            };
+            btnApply.Click += OnSaveApplyClick;
+            this.Controls.Add(btnApply);
+
+            this.ClientSize = new Size(winW, btnY + btnH + S(20));
+        }
+
+        private RoundedPanel NewCard(int x, int y, int w, int h) {
+            return new RoundedPanel {
+                Location = new Point(x, y),
+                Size = new Size(w, h),
+                BackColor = _cCard,
+                FillColor = _cCard,
+                BorderColor = _cBorder,
+                Radius = S(10)
+            };
+        }
+
+        private void AddSectionHeader(Panel parent, string text) {
+            parent.Controls.Add(new Label {
+                Text = text,
+                Font = _fSec,
+                ForeColor = _cAccent,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(S(16), S(12))
+            });
+        }
+
+        private ToggleRow AddToggleRow(Panel parent, string text, int y, bool isChecked) {
+            var row = new ToggleRow(text, isChecked, _dpiScale, _fBody) {
+                Size = new Size(parent.Width - S(24), S(28)),
+                Location = new Point(S(12), y)
+            };
+            parent.Controls.Add(row);
+            return row;
+        }
+
+        private ModernSlider AddSlider(Panel parent, string label, string suffix, int min, int max, int step, int val, int x, int y, int width) {
+            var sld = new ModernSlider(label, suffix, min, max, step, val, _dpiScale, _fSub, _fVal) {
+                Size = new Size(width, S(42)),
+                Location = new Point(x, y)
+            };
+            parent.Controls.Add(sld);
+            return sld;
+        }
+
+        private AppSettings BuildDraftSettings() {
+            return new AppSettings {
+                ShowFps             = _togShowFps.Checked,
+                ShowStatsAlways     = _togAlwaysStats.Checked,
+                HotkeyToggleOverlay = _bindOverlay,
+                HotkeyToggleMode    = _bindMode,
+                Corner              = _selectedCorner,
+                OffsetX             = _sldOffsetX.Value,
+                OffsetY             = _sldOffsetY.Value,
+                OpacityPct          = _sldOpacity.Value,
+                UiScalePct          = _sldUiScale.Value,
+                WarnVramPct         = _sldVramWarn.Value,
+                CritVramPct         = _sldVramCrit.Value,
+                SpillEvictMB        = _settings.SpillEvictMB,
+                GpuTempWarnC        = _sldGpuTemp.Value
+            };
+        }
+
+        private void RefreshTestIfActive() {
+            if (_syncing || !_testing) return;
+            _onTestPreview(BuildDraftSettings());
+        }
+
+        private void UpdateTestButton() {
+            if (_btnTest == null) return;
+            if (_testing) {
+                _btnTest.Text = "Stop Test";
+                _btnTest.FillColor = Color.FromArgb(26, 46, 38);
+                _btnTest.HoverFillColor = Color.FromArgb(32, 56, 46);
+                _btnTest.BorderColor = _cAccent;
+                _btnTest.HoverBorderColor = _cAccent;
+                _btnTest.TextColor = _cAccent;
+            } else {
+                _btnTest.Text = "Test HUD";
+                _btnTest.FillColor = _cCard;
+                _btnTest.HoverFillColor = _cBtnHov;
+                _btnTest.BorderColor = _cBorder;
+                _btnTest.HoverBorderColor = Color.FromArgb(72, 84, 108);
+                _btnTest.TextColor = _cText;
+            }
+            _btnTest.Invalidate();
+        }
+
+        private void StopTestMode() {
+            if (!_testing) return;
+            _testing = false;
+            UpdateTestButton();
+            _onTestPreview(null);
+        }
+
+        private void BeginCapture(int slot) {
+            _capturingSlot = (_capturingSlot == slot) ? 0 : slot;
+            UpdateBindButtons();
+            if (_capturingSlot != 0) {
+                _lblStatus.ForeColor = _cAccent;
+                _lblStatus.Text = "Press desired key combination (or Esc to clear)...";
+            }
+        }
+
+        private void OnFormKeyDown(object sender, KeyEventArgs e) {
+            if (_capturingSlot == 0) return;
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+
+            if (e.KeyCode == Keys.Escape) {
+                if (_capturingSlot == 1) _bindOverlay = "None";
+                else if (_capturingSlot == 2) _bindMode = "None";
+                _capturingSlot = 0;
+                UpdateBindButtons();
+                _lblStatus.ForeColor = _cMuted;
+                _lblStatus.Text = "Hotkey cleared. Click Save & Apply to confirm.";
+                return;
+            }
+
+            if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.ShiftKey || e.KeyCode == Keys.Menu ||
+                e.KeyCode == Keys.LControlKey || e.KeyCode == Keys.RControlKey ||
+                e.KeyCode == Keys.LShiftKey || e.KeyCode == Keys.RShiftKey ||
+                e.KeyCode == Keys.LMenu || e.KeyCode == Keys.RMenu ||
+                e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin) {
+                return;
+            }
+
+            string combo = GlobalHotkeyHost.FormatCombo(e.Control, e.Alt, e.Shift, e.KeyCode);
+            if (_capturingSlot == 1) _bindOverlay = combo;
+            else if (_capturingSlot == 2) _bindMode = combo;
+            _capturingSlot = 0;
+            UpdateBindButtons();
+            _lblStatus.ForeColor = _cAccent;
+            _lblStatus.Text = "Bound to " + combo + ". Click Save & Apply to activate.";
+        }
+
+        private void UpdateBindButtons() {
+            StyleBindButton(_btnBindOverlay, _bindOverlay, _capturingSlot == 1);
+            StyleBindButton(_btnBindMode,    _bindMode,    _capturingSlot == 2);
+        }
+
+        private void StyleBindButton(RoundedButton b, string combo, bool capturing) {
+            if (b == null) return;
+            if (capturing) {
+                b.Text = "Press keys... (Esc = clear)";
+                b.FillColor = Color.FromArgb(26, 46, 38);
+                b.HoverFillColor = Color.FromArgb(32, 56, 46);
+                b.BorderColor = _cAccent;
+                b.HoverBorderColor = _cAccent;
+                b.TextColor = _cAccent;
+            } else {
+                b.Text = string.IsNullOrWhiteSpace(combo) ? "None" : combo.Replace("+", " + ");
+                b.FillColor = _cInputBg;
+                b.HoverFillColor = _cBtnHov;
+                b.BorderColor = _cBorder;
+                b.HoverBorderColor = Color.FromArgb(72, 84, 108);
+                b.TextColor = (b.Text == "None") ? _cMuted : _cText;
+            }
+            b.Invalidate();
+        }
+
+        private void UpdateCornerButtons() {
+            foreach (var kv in _cornerButtons) {
+                bool active = kv.Key.Equals(_selectedCorner, StringComparison.OrdinalIgnoreCase);
+                kv.Value.FillColor        = active ? _cAccentBtn : _cInputBg;
+                kv.Value.HoverFillColor   = active ? _cAccentHov : _cBtnHov;
+                kv.Value.BorderColor      = active ? _cAccent    : _cBorder;
+                kv.Value.HoverBorderColor = active ? _cAccent    : Color.FromArgb(72, 84, 108);
+                kv.Value.TextColor        = active ? Color.White : _cText;
+                kv.Value.Invalidate();
+            }
+        }
+
+        public void SyncFromSettings() {
+            _syncing = true;
+            try {
+                _togShowFps.Checked     = _settings.ShowFps;
+                _togAlwaysStats.Checked = _settings.ShowStatsAlways;
+                _bindOverlay            = _settings.HotkeyToggleOverlay;
+                _bindMode               = _settings.HotkeyToggleMode;
+                _capturingSlot          = 0;
+                UpdateBindButtons();
+                _togAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
+                _togShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
+                _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
+                UpdateCornerButtons();
+                _sldOffsetX.Value       = _settings.OffsetX;
+                _sldOffsetY.Value       = _settings.OffsetY;
+                _sldOpacity.Value       = _settings.OpacityPct;
+                _sldUiScale.Value       = _settings.UiScalePct;
+                _sldVramWarn.Value      = _settings.WarnVramPct;
+                _sldVramCrit.Value      = _settings.CritVramPct;
+                _sldGpuTemp.Value       = _settings.GpuTempWarnC;
+            } finally {
+                _syncing = false;
+            }
+        }
+
+        private void OnSaveApplyClick(object sender, EventArgs e) {
+            try {
+                int vWarn = _sldVramWarn.Value;
+                int vCrit = _sldVramCrit.Value;
+                if (vCrit <= vWarn) {
+                    vCrit = Math.Min(99, vWarn + 2);
+                    _sldVramCrit.Value = vCrit;
+                }
+
+                _settings.ShowFps             = _togShowFps.Checked;
+                _settings.ShowStatsAlways     = _togAlwaysStats.Checked;
+                _settings.HotkeyToggleOverlay = _bindOverlay;
+                _settings.HotkeyToggleMode    = _bindMode;
+                _settings.Corner              = _selectedCorner;
+                _settings.OffsetX             = _sldOffsetX.Value;
+                _settings.OffsetY             = _sldOffsetY.Value;
+                _settings.OpacityPct          = _sldOpacity.Value;
+                _settings.UiScalePct          = _sldUiScale.Value;
+                _settings.WarnVramPct         = vWarn;
+                _settings.CritVramPct         = vCrit;
+                _settings.GpuTempWarnC        = _sldGpuTemp.Value;
+                _settings.Save();
+
+                SystemIntegration.SetAutoStart(_togAutoStart.Checked);
+                SystemIntegration.SetDesktopShortcut(_togShortcut.Checked, _togAutoStart.Checked);
+
+                _onSettingsApplied();
+
+                _lblStatus.ForeColor = _cAccent;
+                _lblStatus.Text = "Saved & applied! Close this window anytime to keep running in the tray.";
+            } catch (Exception ex) {
+                _lblStatus.ForeColor = _cDangerFg;
+                _lblStatus.Text = "Error: " + ex.Message;
+            }
+        }
+
+        private void OnUninstallClick(object sender, EventArgs e) {
+            if (MessageBox.Show("Remove auto-start, Desktop shortcut, saved settings, and exit ZeroHookHUD?", "Uninstall ZeroHookHUD", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) {
+                return;
+            }
+            try {
+                SystemIntegration.SetAutoStart(false);
+                SystemIntegration.SetDesktopShortcut(false, false);
+                if (File.Exists(AppSettings.SettingsPath)) File.Delete(AppSettings.SettingsPath);
+                MessageBox.Show("ZeroHookHUD auto-start and settings have been removed. Exiting now.", "ZeroHookHUD Uninstalled", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _onUninstallExit();
+            } catch (Exception ex) {
+                _lblStatus.ForeColor = _cDangerFg;
+                _lblStatus.Text = "Uninstall error: " + ex.Message;
+            }
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _fTitle.Dispose(); _fSub.Dispose(); _fSec.Dispose(); _fBody.Dispose(); _fVal.Dispose(); _fBtn.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
