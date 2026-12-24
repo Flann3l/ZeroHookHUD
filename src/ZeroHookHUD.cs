@@ -1620,6 +1620,9 @@ namespace ZeroHookHUD {
                 using (var timer = new System.Windows.Forms.Timer()) {
                     bool vramAlerting = false;
                     bool liveTestMode = false;
+                    AppSettings liveTestDraft = null;
+                    int liveTestPhase = 0;
+                    int liveTestTick  = 0;
                     DateTime testUntil = DateTime.MinValue;
                     DateTime lastEvictCheck = DateTime.MinValue;
                     double cachedMaxEvictMB = 0.0;
@@ -1634,7 +1637,7 @@ namespace ZeroHookHUD {
 
                     overlay.ApplyAppearance(settings);
 
-                    Func<AppSettings, List<AlertLine>> buildPreviewLines = (s) => {
+                    Func<AppSettings, int, List<AlertLine>> buildPreviewLines = (s, phase) => {
                         var list = new List<AlertLine>();
                         if (s.ShowFps) {
                             list.Add(new AlertLine("118 FPS", ColGreenAccent, ColGreenBg));
@@ -1642,26 +1645,45 @@ namespace ZeroHookHUD {
                         if (s.ShowStatsAlways) {
                             list.Add(new AlertLine("VRM 54% \u00B7 GPU 64\u00B0C \u00B7 RAM 48%", ColGreenAccent, ColGreenBg));
                         }
-                        list.Add(new AlertLine(string.Format("VRM {0}% SPILL", Math.Min(99, s.CritVramPct + 2)), ColRedAccent, ColRedBg));
-                        list.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", s.GpuTempWarnC + 4), ColRedAccent, ColRedBg));
+                        if (phase == 1) {
+                            list.Add(new AlertLine(string.Format("VRM {0}%", Math.Min(98, s.WarnVramPct + 2)), ColAmberAccent, ColAmberBg));
+                        } else if (phase == 2) {
+                            list.Add(new AlertLine(string.Format("VRM {0}% SPILL", Math.Min(99, s.CritVramPct + 2)), ColRedAccent, ColRedBg));
+                        } else if (phase >= 3) {
+                            list.Add(new AlertLine(string.Format("VRM {0}% SPILL", Math.Min(99, s.CritVramPct + 2)), ColRedAccent, ColRedBg));
+                            list.Add(new AlertLine(string.Format("GPU {0}\u00B0C THROT", s.GpuTempWarnC + 4), ColRedAccent, ColRedBg));
+                            list.Add(new AlertLine("CPU THROT 82%", ColAmberAccent, ColAmberBg));
+                            list.Add(new AlertLine("RAM 96% PAGE", ColRedAccent, ColRedBg));
+                        }
+                        if (list.Count == 0) {
+                            // If FPS & Stats are both hidden during Phase 0, still show a subtle idle indicator in Test Mode
+                            list.Add(new AlertLine("HUD IDLE (NO ALERTS)", ColGreenAccent, ColGreenBg));
+                        }
                         return list;
                     };
 
                     Action triggerPreview5s = () => {
                         overlay.ApplyAppearance(settings);
                         testUntil = DateTime.Now.AddSeconds(5);
-                        overlay.UpdateAlerts(buildPreviewLines(settings));
+                        overlay.UpdateAlerts(buildPreviewLines(settings, 3));
                     };
 
                     Action<AppSettings> setLiveTest = (draft) => {
                         if (draft == null) {
                             liveTestMode = false;
+                            liveTestDraft = null;
                             overlay.ApplyAppearance(settings);
                             overlay.UpdateAlerts(null);
                         } else {
+                            bool wasTesting = liveTestMode;
                             liveTestMode = true;
+                            liveTestDraft = draft;
+                            if (!wasTesting) {
+                                liveTestPhase = 0;
+                                liveTestTick = 0;
+                            }
                             overlay.ApplyAppearance(draft);
-                            overlay.UpdateAlerts(buildPreviewLines(draft));
+                            overlay.UpdateAlerts(buildPreviewLines(draft, liveTestPhase));
                         }
                     };
 
@@ -1743,7 +1765,15 @@ namespace ZeroHookHUD {
                                 openSettings();
                             }
 
-                            if (liveTestMode || DateTime.Now < testUntil) return;
+                            if (liveTestMode) {
+                                liveTestTick++;
+                                if ((liveTestTick % 4) == 0 && liveTestDraft != null) {
+                                    liveTestPhase = (liveTestPhase + 1) % 4;
+                                    overlay.UpdateAlerts(buildPreviewLines(liveTestDraft, liveTestPhase));
+                                }
+                                return;
+                            }
+                            if (DateTime.Now < testUntil) return;
 
                             bool isGameActive;
                             int fps = fpsTracker.GetForegroundGameFps(out isGameActive);
