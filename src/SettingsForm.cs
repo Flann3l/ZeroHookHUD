@@ -698,7 +698,32 @@ namespace ZeroHookHUD {
 
             int guideW = S(96);
             int logW   = S(86);
+            int rstW   = S(104);
             int hdrGap = S(8);
+
+            var btnResetThresh = new RoundedButton {
+                Text = "Reset Defaults",
+                Font = _fSec,
+                Radius = S(6),
+                FillColor = _cInputBg,
+                HoverFillColor = _cBtnHov,
+                BorderColor = _cBorder,
+                HoverBorderColor = _cAccent,
+                TextColor = _cMuted,
+                Size = new Size(rstW, S(22)),
+                Location = new Point(cardW - S(16) - guideW - hdrGap - logW - hdrGap - rstW, S(9))
+            };
+            btnResetThresh.Click += (s, e) => {
+                var def = new AppSettings();
+                _sldVramWarn.Value = def.WarnVramPct;
+                _sldVramCrit.Value = def.CritVramPct;
+                _sldGpuTemp.Value  = def.GpuTempWarnC;
+                RefreshTestIfActive();
+                _lblStatus.ForeColor = _cAccent;
+                _lblStatus.Text = string.Format("Alert thresholds reset to defaults ({0}% / {1}% / {2}\u00B0C). Click Save & Apply to save.",
+                    def.WarnVramPct, def.CritVramPct, def.GpuTempWarnC);
+            };
+            cardThresh.Controls.Add(btnResetThresh);
 
             var btnLog = new RoundedButton {
                 Text = "Alert Log",
@@ -1870,6 +1895,31 @@ namespace ZeroHookHUD {
             int btnH = S(34);
             int btnSaveW = S(132);
             int btnCancelW = S(96);
+            int btnResetW = S(124);
+
+            var btnResetBoost = new RoundedButton {
+                Text = "Reset Defaults",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = cCard,
+                HoverFillColor = cBtnHov,
+                BorderColor = cBorder,
+                HoverBorderColor = Color.FromArgb(72, 84, 108),
+                TextColor = cMuted,
+                Size = new Size(btnResetW, btnH),
+                Location = new Point(pad, btnY)
+            };
+            btnResetBoost.Click += (s, e) => {
+                var def = new AppSettings();
+                toggles[0].Checked = def.BoostDisableMonitors;
+                toggles[1].Checked = def.BoostDisableNvidiaOverlay;
+                toggles[2].Checked = def.BoostRefreshDwm;
+                toggles[3].Checked = def.BoostCloseBrowsers;
+                toggles[4].Checked = def.BoostPauseWallpaperEngine;
+                toggles[5].Checked = def.BoostCloseElectronApps;
+                refreshEstimate();
+            };
+            this.Controls.Add(btnResetBoost);
 
             var btnCancel = new RoundedButton {
                 Text = "Cancel",
