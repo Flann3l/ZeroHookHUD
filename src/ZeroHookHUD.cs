@@ -18,8 +18,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ZeroHookHUD")]
 [assembly: AssemblyDescription("Minimal FPS counter with live alerts for performance degradation")]
 [assembly: AssemblyProduct("ZeroHookHUD")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace ZeroHookHUD {
     public class AppSettings {
@@ -29,10 +29,17 @@ namespace ZeroHookHUD {
         public static readonly string DesktopLnk   = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "ZeroHookHUD.lnk");
         public const string TaskName = "ZeroHookHUD";
 
-        public bool   ShowFps             = true;
-        public bool   ShowStatsAlways     = false;
-        public string HotkeyToggleOverlay = "Ctrl+Alt+F10";
-        public string HotkeyToggleMode    = "Ctrl+Alt+F11";
+        public bool   ShowFps                   = true;
+        public bool   ShowStatsAlways           = false;
+        public string HotkeyToggleOverlay       = "Ctrl+Alt+F10";
+        public string HotkeyToggleMode          = "Ctrl+Alt+F11";
+        public string HotkeyVramBoost           = "Ctrl+Alt+F12";
+        public bool   BoostDisableMonitors      = true;
+        public bool   BoostDisableNvidiaOverlay = true;
+        public bool   BoostRefreshDwm           = true;
+        public bool   BoostCloseBrowsers        = false;
+        public bool   BoostPauseWallpaperEngine = true;
+        public bool   BoostCloseElectronApps    = false;
         public string Corner              = "TopRight";
         public int  OffsetX         = 16;
         public int  OffsetY         = 16;
@@ -72,6 +79,13 @@ namespace ZeroHookHUD {
                     else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
                     else if (k.Equals("HotkeyToggleOverlay", StringComparison.OrdinalIgnoreCase)) s.HotkeyToggleOverlay = string.IsNullOrWhiteSpace(v) ? "None" : v;
                     else if (k.Equals("HotkeyToggleMode", StringComparison.OrdinalIgnoreCase)) s.HotkeyToggleMode = string.IsNullOrWhiteSpace(v) ? "None" : v;
+                    else if (k.Equals("HotkeyVramBoost", StringComparison.OrdinalIgnoreCase)) s.HotkeyVramBoost = string.IsNullOrWhiteSpace(v) ? "None" : v;
+                    else if (k.Equals("BoostDisableMonitors", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostDisableMonitors = b;
+                    else if (k.Equals("BoostDisableNvidiaOverlay", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostDisableNvidiaOverlay = b;
+                    else if (k.Equals("BoostRefreshDwm", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostRefreshDwm = b;
+                    else if (k.Equals("BoostCloseBrowsers", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostCloseBrowsers = b;
+                    else if (k.Equals("BoostPauseWallpaperEngine", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostPauseWallpaperEngine = b;
+                    else if (k.Equals("BoostCloseElectronApps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.BoostCloseElectronApps = b;
                     else if (k.Equals("Corner", StringComparison.OrdinalIgnoreCase)) s.Corner = NormalizeCorner(v);
                     else if (k.Equals("OffsetX", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetX = Clamp(n, 0, 500);
                     else if (k.Equals("OffsetY", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetY = Clamp(n, 0, 500);
@@ -94,6 +108,13 @@ namespace ZeroHookHUD {
             sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
             sb.AppendLine("HotkeyToggleOverlay=" + HotkeyToggleOverlay);
             sb.AppendLine("HotkeyToggleMode=" + HotkeyToggleMode);
+            sb.AppendLine("HotkeyVramBoost=" + HotkeyVramBoost);
+            sb.AppendLine("BoostDisableMonitors=" + BoostDisableMonitors);
+            sb.AppendLine("BoostDisableNvidiaOverlay=" + BoostDisableNvidiaOverlay);
+            sb.AppendLine("BoostRefreshDwm=" + BoostRefreshDwm);
+            sb.AppendLine("BoostCloseBrowsers=" + BoostCloseBrowsers);
+            sb.AppendLine("BoostPauseWallpaperEngine=" + BoostPauseWallpaperEngine);
+            sb.AppendLine("BoostCloseElectronApps=" + BoostCloseElectronApps);
             sb.AppendLine("Corner=" + NormalizeCorner(Corner));
             sb.AppendLine("OffsetX=" + OffsetX);
             sb.AppendLine("OffsetY=" + OffsetY);
@@ -1160,6 +1181,7 @@ namespace ZeroHookHUD {
 
         public const int ID_TOGGLE_OVERLAY = 1;
         public const int ID_TOGGLE_MODE    = 2;
+        public const int ID_VRAM_BOOST     = 3;
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -1207,7 +1229,7 @@ namespace ZeroHookHUD {
             return vk != 0;
         }
 
-        public void ApplyBinds(string toggleOverlayCombo, string toggleModeCombo) {
+        public void ApplyBinds(string toggleOverlayCombo, string toggleModeCombo, string vramBoostCombo) {
             UnregisterAll();
             uint mods, vk;
             if (TryParseCombo(toggleOverlayCombo, out mods, out vk)) {
@@ -1216,12 +1238,16 @@ namespace ZeroHookHUD {
             if (TryParseCombo(toggleModeCombo, out mods, out vk)) {
                 RegisterHotKey(this.Handle, ID_TOGGLE_MODE, mods, vk);
             }
+            if (TryParseCombo(vramBoostCombo, out mods, out vk)) {
+                RegisterHotKey(this.Handle, ID_VRAM_BOOST, mods, vk);
+            }
         }
 
         public void UnregisterAll() {
             if (this.Handle == IntPtr.Zero) return;
             UnregisterHotKey(this.Handle, ID_TOGGLE_OVERLAY);
             UnregisterHotKey(this.Handle, ID_TOGGLE_MODE);
+            UnregisterHotKey(this.Handle, ID_VRAM_BOOST);
         }
 
         protected override void WndProc(ref Message m) {
@@ -1382,13 +1408,16 @@ namespace ZeroHookHUD {
                     ToolStripMenuItem itemPause = null;
                     ToolStripMenuItem itemFps = null;
                     ToolStripMenuItem itemMode = null;
+                    ToolStripMenuItem itemVramBoost = null;
+                    bool trayVramBoostBusy = false;
                     GlobalHotkeyHost hotkeyHost = null;
 
                     Action syncMenuLabels = () => {
                         if (!liveTestMode) overlay.ApplyAppearance(settings);
-                        if (hotkeyHost != null) hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode);
+                        if (hotkeyHost != null) hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode, settings.HotkeyVramBoost);
                         string hkOv = string.IsNullOrWhiteSpace(settings.HotkeyToggleOverlay) || settings.HotkeyToggleOverlay == "None" ? "" : ("   " + settings.HotkeyToggleOverlay);
                         string hkMd = string.IsNullOrWhiteSpace(settings.HotkeyToggleMode) || settings.HotkeyToggleMode == "None" ? "" : ("   " + settings.HotkeyToggleMode);
+                        string hkVb = string.IsNullOrWhiteSpace(settings.HotkeyVramBoost) || settings.HotkeyVramBoost == "None" ? "" : ("   " + settings.HotkeyVramBoost);
                         if (itemPause != null) {
                             itemPause.Text = (hudPaused ? "Overlay Paused" : "Overlay Active") + hkOv;
                             itemPause.Checked = !hudPaused;
@@ -1401,6 +1430,37 @@ namespace ZeroHookHUD {
                             itemMode.Text = (settings.ShowStatsAlways ? "Full Stats Mode" : "Alert-Only Mode") + hkMd;
                             itemMode.Checked = settings.ShowStatsAlways;
                         }
+                        if (itemVramBoost != null) {
+                            bool boostOn = VramBoostController.IsActive(settings);
+                            itemVramBoost.Text = trayVramBoostBusy
+                                ? "VRAM Boost (Working...)"
+                                : ((boostOn ? "Restore Desktop (VRAM Boost ON)" : "Enable VRAM Boost") + hkVb);
+                            itemVramBoost.Checked = boostOn;
+                            itemVramBoost.Enabled = !trayVramBoostBusy;
+                        }
+                    };
+
+                    Action triggerVramBoost = () => {
+                        if (trayVramBoostBusy) return;
+                        trayVramBoostBusy = true;
+                        syncMenuLabels();
+                        var _ = overlay.Handle;
+                        var t = new Thread(() => {
+                            VramBoostController.Toggle(settings);
+                            try {
+                                if (!overlay.IsDisposed && overlay.IsHandleCreated) {
+                                    overlay.BeginInvoke((Action)(() => {
+                                        trayVramBoostBusy = false;
+                                        syncMenuLabels();
+                                        if (settingsForm != null && !settingsForm.IsDisposed) {
+                                            settingsForm.UpdateVramBoostButton();
+                                        }
+                                    }));
+                                }
+                            } catch {}
+                        });
+                        t.IsBackground = true;
+                        t.Start();
                     };
 
                     hotkeyHost = new GlobalHotkeyHost((id) => {
@@ -1415,9 +1475,11 @@ namespace ZeroHookHUD {
                                 settingsForm.SyncFromSettings();
                             }
                             syncMenuLabels();
+                        } else if (id == GlobalHotkeyHost.ID_VRAM_BOOST) {
+                            triggerVramBoost();
                         }
                     });
-                    hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode);
+                    hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode, settings.HotkeyVramBoost);
 
                     Action exitApp = () => {
                         timer.Stop();
@@ -1432,7 +1494,7 @@ namespace ZeroHookHUD {
 
                     Action openSettings = () => {
                         if (settingsForm == null || settingsForm.IsDisposed) {
-                            settingsForm = new SettingsForm(settings, sessionLog, syncMenuLabels, setLiveTest, exitApp);
+                            settingsForm = new SettingsForm(settings, sessionLog, syncMenuLabels, setLiveTest, exitApp, syncMenuLabels);
                             settingsForm.Icon = appIcon;
                         } else {
                             settingsForm.SyncFromSettings();
@@ -1503,6 +1565,10 @@ namespace ZeroHookHUD {
                     itemLog.Padding = new Padding(0, 4, 8, 4);
                     itemLog.Click += (s, e) => openAlertLog();
 
+                    itemVramBoost = new ToolStripMenuItem();
+                    itemVramBoost.Padding = new Padding(0, 4, 8, 4);
+                    itemVramBoost.Click += (s, e) => triggerVramBoost();
+
                     var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
                     itemTest.Padding = new Padding(0, 4, 8, 4);
                     itemTest.Click += (s, e) => triggerPreview5s();
@@ -1519,12 +1585,15 @@ namespace ZeroHookHUD {
                     menu.Items.Add(itemSettings);
                     menu.Items.Add(itemLog);
                     menu.Items.Add(new ToolStripSeparator());
+                    menu.Items.Add(itemVramBoost);
+                    menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemPause);
                     menu.Items.Add(itemFps);
                     menu.Items.Add(itemMode);
                     menu.Items.Add(itemTest);
                     menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemExit);
+                    menu.Opening += (s, e) => syncMenuLabels();
                     tray.ContextMenuStrip = menu;
 
                     timer.Interval = 500;

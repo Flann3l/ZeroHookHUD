@@ -24,7 +24,15 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 - **Customizable Global Hotkeys (Zero-Hook `RegisterHotKey`):** Click-to-rebind in Settings (Esc to clear):
   - **Toggle Overlay** (default `Ctrl + Alt + F10`) — Temporarily hide/show the overlay
   - **Switch Mode** (default `Ctrl + Alt + F11`) — Toggle between **Alert-Only** and **Full Stats** mode
-- **System Tray & Live Settings GUI:** Double-click the tray icon anytime to tune position, offsets, opacity, scale, thresholds, hotkeys, or auto-start with a live rotating **Test HUD** preview.
+  - **Toggle VRAM Boost** (default `Ctrl + Alt + F12`) — One-press toggle into and out of VRAM Boost / Gaming Mode
+- **One-Click VRAM Boost / Gaming Mode:** Reclaim significant GPU VRAM & system RAM before gaming and restore everything in one click. Open **Boost Settings** to customize which features to disable, with **real-time per-feature VRAM & RAM readouts** measured live from Windows:
+  - **Turn off secondary monitors** (saves exact multi-monitor layout & pauses AIDA64 SensorPanel if active; restores on exit)
+  - **Turn off NVIDIA Overlay** (disables ShadowPlay & stops NVIDIA Container; re-enables on exit)
+  - **Refresh Windows Desktop Manager** (immediately reclaims stale compositor GPU memory)
+  - **Close Chromium-based browsers** (gracefully closes Chrome, Edge, Brave, Opera, Vivaldi & Arc so tabs restore)
+  - **Pause Wallpaper Engine** (stops animated wallpapers; relaunches on exit)
+  - **Close Discord & Spotify** (closes GPU-accelerated Electron apps; relaunches on exit)
+- **System Tray & Live Settings GUI:** Double-click the tray icon anytime to tune position, offsets, opacity, scale, thresholds, hotkeys, VRAM Boost settings, Session Alert Log, Alert Guide, or auto-start with a live rotating **Test HUD** preview.
 
 ## Alert Reference
 
@@ -53,7 +61,7 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 ## Quick Start
 
 ### Option 1: Download Single Executable (Recommended)
-1. Download **`ZeroHookHUD.exe`** (or `ZeroHookHUD-v1.0.0-win64.zip`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
+1. Download **`ZeroHookHUD.exe`** (or `ZeroHookHUD-v1.1.0-win64.zip`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
 2. *(Optional)* Verify the download integrity against `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash .\ZeroHookHUD.exe -Algorithm SHA256

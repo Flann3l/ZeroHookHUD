@@ -472,6 +472,7 @@ namespace ZeroHookHUD {
         private readonly Action _onSettingsApplied;
         private readonly Action<AppSettings> _onTestPreview;
         private readonly Action _onUninstallExit;
+        private readonly Action _onVramBoostChanged;
 
         private readonly Color _cBg        = Color.FromArgb(15, 18, 24);
         private readonly Color _cCard      = Color.FromArgb(23, 27, 36);
@@ -502,8 +503,10 @@ namespace ZeroHookHUD {
         private readonly Dictionary<string, RoundedButton> _cornerButtons = new Dictionary<string, RoundedButton>();
         private string _bindOverlay;
         private string _bindMode;
+        private string _bindVramBoost;
         private RoundedButton _btnBindOverlay;
         private RoundedButton _btnBindMode;
+        private RoundedButton _btnBindVramBoost;
         private int _capturingSlot = 0;
         private ModernSlider _sldOffsetX;
         private ModernSlider _sldOffsetY;
@@ -512,19 +515,25 @@ namespace ZeroHookHUD {
         private ModernSlider _sldVramWarn;
         private ModernSlider _sldVramCrit;
         private ModernSlider _sldGpuTemp;
+        private RoundedButton _btnVramBoost;
+        private Label _lblBoostEst;
+        private System.Windows.Forms.Timer _boostPollTimer;
+        private volatile bool _boostProbing;
         private RoundedButton _btnTest;
         private Label _lblStatus;
         private bool _syncing;
         private bool _testing;
+        private bool _vramBoostBusy;
 
         private int S(double v) { return (int)Math.Round(v * _dpiScale); }
 
-        public SettingsForm(AppSettings settings, SessionAlertLog sessionLog, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit) {
+        public SettingsForm(AppSettings settings, SessionAlertLog sessionLog, Action onSettingsApplied, Action<AppSettings> onTestPreview, Action onUninstallExit, Action onVramBoostChanged) {
             _settings = settings;
             _sessionLog = sessionLog;
             _onSettingsApplied = onSettingsApplied;
             _onTestPreview = onTestPreview;
             _onUninstallExit = onUninstallExit;
+            _onVramBoostChanged = onVramBoostChanged;
 
             try {
                 uint dpi = HudOverlayForm.GetDpiForSystem();
@@ -544,12 +553,24 @@ namespace ZeroHookHUD {
             this.AutoScaleMode = AutoScaleMode.None;
             this.KeyPreview = true;
             this.KeyDown += OnFormKeyDown;
+            this.Activated += (s, e) => { if (!_vramBoostBusy) UpdateVramBoostButton(); };
             this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
             this.FormClosing += (s, e) => {
                 if (e.CloseReason == CloseReason.UserClosing) {
                     e.Cancel = true;
                     StopTestMode();
+                    if (_boostPollTimer != null) _boostPollTimer.Stop();
                     this.Hide();
+                }
+            };
+            this.VisibleChanged += (s, e) => {
+                if (_boostPollTimer != null) {
+                    if (this.Visible) {
+                        RefreshBoostEstimateAsync();
+                        _boostPollTimer.Start();
+                    } else {
+                        _boostPollTimer.Stop();
+                    }
                 }
             };
 
@@ -636,13 +657,14 @@ namespace ZeroHookHUD {
             this.Controls.Add(cardHk);
             AddSectionHeader(cardHk, "GLOBAL HOTKEYS  ·  click to rebind, Esc to clear");
 
-            _bindOverlay = _settings.HotkeyToggleOverlay;
-            _bindMode    = _settings.HotkeyToggleMode;
+            _bindOverlay   = _settings.HotkeyToggleOverlay;
+            _bindMode      = _settings.HotkeyToggleMode;
+            _bindVramBoost = _settings.HotkeyVramBoost;
 
-            int hkGap  = S(14);
-            int hkColW = (cardW - S(32) - hkGap) / 2;
+            int hkGap  = S(10);
+            int hkColW = (cardW - S(32) - (hkGap * 2)) / 3;
 
-            cardHk.Controls.Add(new Label { Text = "Toggle Overlay (Hide / Show)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16), S(36)) });
+            cardHk.Controls.Add(new Label { Text = "Toggle Overlay", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16), S(36)) });
             _btnBindOverlay = new RoundedButton {
                 Font = _fVal, Radius = S(7),
                 Size = new Size(hkColW, S(30)), Location = new Point(S(16), S(56))
@@ -650,13 +672,21 @@ namespace ZeroHookHUD {
             _btnBindOverlay.Click += (s, e) => BeginCapture(1);
             cardHk.Controls.Add(_btnBindOverlay);
 
-            cardHk.Controls.Add(new Label { Text = "Switch Mode (Alert-Only / Full)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16) + hkColW + hkGap, S(36)) });
+            cardHk.Controls.Add(new Label { Text = "Switch HUD Mode", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16) + hkColW + hkGap, S(36)) });
             _btnBindMode = new RoundedButton {
                 Font = _fVal, Radius = S(7),
                 Size = new Size(hkColW, S(30)), Location = new Point(S(16) + hkColW + hkGap, S(56))
             };
             _btnBindMode.Click += (s, e) => BeginCapture(2);
             cardHk.Controls.Add(_btnBindMode);
+
+            cardHk.Controls.Add(new Label { Text = "Toggle VRAM Boost", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16) + (hkColW + hkGap) * 2, S(36)) });
+            _btnBindVramBoost = new RoundedButton {
+                Font = _fVal, Radius = S(7),
+                Size = new Size(hkColW, S(30)), Location = new Point(S(16) + (hkColW + hkGap) * 2, S(56))
+            };
+            _btnBindVramBoost.Click += (s, e) => BeginCapture(3);
+            cardHk.Controls.Add(_btnBindVramBoost);
             UpdateBindButtons();
 
             // Card 4: Alert Thresholds (3 modern sliders + Alert Guide button)
@@ -725,12 +755,85 @@ namespace ZeroHookHUD {
             _sldVramCrit.ValueChanged      += onDraftChanged;
             _sldGpuTemp.ValueChanged       += onDraftChanged;
 
+            // Card 5: VRAM Boost / Gaming Mode (one-click toggle)
+            int cardBoostY = cardThreshY + cardThreshH + S(12);
+            int cardBoostH = S(106);
+            var cardBoost = NewCard(pad, cardBoostY, cardW, cardBoostH);
+            this.Controls.Add(cardBoost);
+            AddSectionHeader(cardBoost, "VRAM BOOST / GAMING MODE");
+
+            int boostCfgW = S(110);
+            var btnBoostCfg = new RoundedButton {
+                Text = "Boost Settings",
+                Font = _fSec,
+                Radius = S(6),
+                FillColor = _cInputBg,
+                HoverFillColor = _cBtnHov,
+                BorderColor = _cBorder,
+                HoverBorderColor = _cAccent,
+                TextColor = _cText,
+                Size = new Size(boostCfgW, S(22)),
+                Location = new Point(cardW - S(16) - boostCfgW, S(9))
+            };
+            btnBoostCfg.Click += (s, e) => {
+                using (var dlg = new VramBoostSettingsForm(_dpiScale, _settings, this.Icon)) {
+                    if (dlg.ShowDialog(this) == DialogResult.OK) {
+                        UpdateVramBoostButton();
+                        if (_onVramBoostChanged != null) _onVramBoostChanged();
+                        _lblStatus.ForeColor = _cAccent;
+                        _lblStatus.Text = "VRAM Boost settings saved.";
+                    }
+                }
+            };
+            cardBoost.Controls.Add(btnBoostCfg);
+
+            int boostBtnW = S(146);
+            int boostTextW = cardW - S(32) - boostBtnW - S(14);
+            cardBoost.Controls.Add(new Label {
+                Text = "Reclaim significant VRAM used by extra displays & overlays",
+                Font = _fVal,
+                ForeColor = _cText,
+                BackColor = Color.Transparent,
+                UseMnemonic = false,
+                Size = new Size(boostTextW, S(18)),
+                Location = new Point(S(16), S(34))
+            });
+            cardBoost.Controls.Add(new Label {
+                Text = "Turns off selected VRAM-heavy features & refreshes Windows Desktop Manager.",
+                Font = _fSub,
+                ForeColor = _cMuted,
+                BackColor = Color.Transparent,
+                UseMnemonic = false,
+                Size = new Size(boostTextW, S(28)),
+                Location = new Point(S(16), S(53))
+            });
+            _lblBoostEst = new Label {
+                Font = _fSec,
+                ForeColor = _cAccent,
+                BackColor = Color.Transparent,
+                UseMnemonic = false,
+                Size = new Size(boostTextW, S(18)),
+                Location = new Point(S(16), S(82))
+            };
+            cardBoost.Controls.Add(_lblBoostEst);
+
+            _btnVramBoost = new RoundedButton {
+                Font = _fBtn,
+                Radius = S(8),
+                Size = new Size(boostBtnW, S(36)),
+                Location = new Point(cardW - S(16) - boostBtnW, S(48))
+            };
+            _btnVramBoost.Click += OnVramBoostClick;
+            cardBoost.Controls.Add(_btnVramBoost);
+            UpdateVramBoostButton();
+
             // Status line
-            int statusY = cardThreshY + cardThreshH + S(10);
+            int statusY = cardBoostY + cardBoostH + S(10);
             _lblStatus = new Label {
                 Text = "Click 'Test HUD' to preview live changes before pressing Save & Apply.",
                 Font = _fSub,
                 ForeColor = _cMuted,
+                UseMnemonic = false,
                 Size = new Size(cardW, S(20)),
                 Location = new Point(pad, statusY)
             };
@@ -798,6 +901,11 @@ namespace ZeroHookHUD {
             this.Controls.Add(btnApply);
 
             this.ClientSize = new Size(winW, btnY + btnH + S(20));
+
+            _boostPollTimer = new System.Windows.Forms.Timer { Interval = 2500 };
+            _boostPollTimer.Tick += (s, e) => {
+                if (this.Visible && !_vramBoostBusy) RefreshBoostEstimateAsync();
+            };
         }
 
         private RoundedPanel NewCard(int x, int y, int w, int h) {
@@ -817,6 +925,7 @@ namespace ZeroHookHUD {
                 Font = _fSec,
                 ForeColor = _cAccent,
                 BackColor = Color.Transparent,
+                UseMnemonic = false,
                 AutoSize = true,
                 Location = new Point(S(16), S(12))
             });
@@ -846,6 +955,7 @@ namespace ZeroHookHUD {
                 ShowStatsAlways     = _togAlwaysStats.Checked,
                 HotkeyToggleOverlay = _bindOverlay,
                 HotkeyToggleMode    = _bindMode,
+                HotkeyVramBoost     = _bindVramBoost,
                 Corner              = _selectedCorner,
                 OffsetX             = _sldOffsetX.Value,
                 OffsetY             = _sldOffsetY.Value,
@@ -907,6 +1017,7 @@ namespace ZeroHookHUD {
             if (e.KeyCode == Keys.Escape) {
                 if (_capturingSlot == 1) _bindOverlay = "None";
                 else if (_capturingSlot == 2) _bindMode = "None";
+                else if (_capturingSlot == 3) _bindVramBoost = "None";
                 _capturingSlot = 0;
                 UpdateBindButtons();
                 _lblStatus.ForeColor = _cMuted;
@@ -925,6 +1036,7 @@ namespace ZeroHookHUD {
             string combo = GlobalHotkeyHost.FormatCombo(e.Control, e.Alt, e.Shift, e.KeyCode);
             if (_capturingSlot == 1) _bindOverlay = combo;
             else if (_capturingSlot == 2) _bindMode = combo;
+            else if (_capturingSlot == 3) _bindVramBoost = combo;
             _capturingSlot = 0;
             UpdateBindButtons();
             _lblStatus.ForeColor = _cAccent;
@@ -932,8 +1044,9 @@ namespace ZeroHookHUD {
         }
 
         private void UpdateBindButtons() {
-            StyleBindButton(_btnBindOverlay, _bindOverlay, _capturingSlot == 1);
-            StyleBindButton(_btnBindMode,    _bindMode,    _capturingSlot == 2);
+            StyleBindButton(_btnBindOverlay,   _bindOverlay,   _capturingSlot == 1);
+            StyleBindButton(_btnBindMode,      _bindMode,      _capturingSlot == 2);
+            StyleBindButton(_btnBindVramBoost, _bindVramBoost, _capturingSlot == 3);
         }
 
         private void StyleBindButton(RoundedButton b, string combo, bool capturing) {
@@ -975,6 +1088,7 @@ namespace ZeroHookHUD {
                 _togAlwaysStats.Checked = _settings.ShowStatsAlways;
                 _bindOverlay            = _settings.HotkeyToggleOverlay;
                 _bindMode               = _settings.HotkeyToggleMode;
+                _bindVramBoost          = _settings.HotkeyVramBoost;
                 _capturingSlot          = 0;
                 UpdateBindButtons();
                 _togAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
@@ -988,9 +1102,102 @@ namespace ZeroHookHUD {
                 _sldVramWarn.Value      = _settings.WarnVramPct;
                 _sldVramCrit.Value      = _settings.CritVramPct;
                 _sldGpuTemp.Value       = _settings.GpuTempWarnC;
+                UpdateVramBoostButton();
             } finally {
                 _syncing = false;
             }
+        }
+
+        public void UpdateVramBoostButton() {
+            if (_btnVramBoost == null) return;
+            if (_vramBoostBusy) {
+                bool wasActive = VramBoostController.IsActive(_settings);
+                _btnVramBoost.Text = wasActive ? "Restoring..." : "Applying...";
+                _btnVramBoost.FillColor = _cInputBg;
+                _btnVramBoost.HoverFillColor = _cInputBg;
+                _btnVramBoost.BorderColor = _cBorder;
+                _btnVramBoost.HoverBorderColor = _cBorder;
+                _btnVramBoost.TextColor = _cMuted;
+                _btnVramBoost.Enabled = false;
+            } else if (VramBoostController.IsActive(_settings)) {
+                _btnVramBoost.Text = "Restore Desktop";
+                _btnVramBoost.FillColor = Color.FromArgb(52, 38, 18);
+                _btnVramBoost.HoverFillColor = Color.FromArgb(68, 48, 22);
+                _btnVramBoost.BorderColor = Color.FromArgb(245, 176, 65);
+                _btnVramBoost.HoverBorderColor = Color.FromArgb(255, 196, 92);
+                _btnVramBoost.TextColor = Color.FromArgb(245, 176, 65);
+                _btnVramBoost.Enabled = true;
+            } else {
+                _btnVramBoost.Text = "Enable VRAM Boost";
+                _btnVramBoost.FillColor = _cInputBg;
+                _btnVramBoost.HoverFillColor = Color.FromArgb(26, 46, 38);
+                _btnVramBoost.BorderColor = Color.FromArgb(90, 52, 199, 132);
+                _btnVramBoost.HoverBorderColor = _cAccent;
+                _btnVramBoost.TextColor = _cAccent;
+                _btnVramBoost.Enabled = true;
+            }
+            _btnVramBoost.Invalidate();
+            RefreshBoostEstimateAsync();
+        }
+
+        private void RefreshBoostEstimateAsync() {
+            if (_lblBoostEst == null || _boostProbing) return;
+            _boostProbing = true;
+            if (string.IsNullOrEmpty(_lblBoostEst.Text)) {
+                _lblBoostEst.Text = "Measuring live VRAM usage...";
+            }
+            var t = new System.Threading.Thread(() => {
+                try {
+                    string txt = VramBoostController.EstimateSavings(_settings).FormatSummary();
+                    if (!this.IsDisposed && this.IsHandleCreated) {
+                        this.BeginInvoke((Action)(() => {
+                            if (_lblBoostEst != null && !_lblBoostEst.IsDisposed) _lblBoostEst.Text = txt;
+                        }));
+                    }
+                } catch {
+                } finally {
+                    _boostProbing = false;
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnVramBoostClick(object sender, EventArgs e) {
+            if (_vramBoostBusy) return;
+            bool turningOff = VramBoostController.IsActive(_settings);
+            _vramBoostBusy = true;
+            _btnVramBoost.Enabled = false;
+            _btnVramBoost.Text = turningOff ? "Restoring..." : "Applying...";
+            _btnVramBoost.Invalidate();
+            _lblStatus.ForeColor = _cMuted;
+            _lblStatus.Text = turningOff
+                ? "Restoring extra monitors, NVIDIA Overlay & paused apps..."
+                : "Applying VRAM Boost settings & freeing GPU memory...";
+
+            var t = new System.Threading.Thread(() => {
+                var res = VramBoostController.Toggle(_settings);
+                try {
+                    if (!this.IsDisposed && this.IsHandleCreated) {
+                        this.BeginInvoke((Action)(() => {
+                            _vramBoostBusy = false;
+                            UpdateVramBoostButton();
+                            _lblStatus.ForeColor = res.Success ? _cAccent : _cDangerFg;
+                            _lblStatus.Text = res.Summary;
+                            // Ensure Settings window stays visible on primary display if secondary monitors turned off
+                            var prim = Screen.PrimaryScreen.WorkingArea;
+                            if (!prim.IntersectsWith(this.Bounds)) {
+                                this.Location = new Point(
+                                    prim.Left + Math.Max(0, (prim.Width - this.Width) / 2),
+                                    prim.Top + Math.Max(0, (prim.Height - this.Height) / 2));
+                            }
+                            if (_onVramBoostChanged != null) _onVramBoostChanged();
+                        }));
+                    }
+                } catch {}
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void OnSaveApplyClick(object sender, EventArgs e) {
@@ -1006,6 +1213,7 @@ namespace ZeroHookHUD {
                 _settings.ShowStatsAlways     = _togAlwaysStats.Checked;
                 _settings.HotkeyToggleOverlay = _bindOverlay;
                 _settings.HotkeyToggleMode    = _bindMode;
+                _settings.HotkeyVramBoost     = _bindVramBoost;
                 _settings.Corner              = _selectedCorner;
                 _settings.OffsetX             = _sldOffsetX.Value;
                 _settings.OffsetY             = _sldOffsetY.Value;
@@ -1037,6 +1245,7 @@ namespace ZeroHookHUD {
                 SystemIntegration.SetAutoStart(false);
                 SystemIntegration.SetDesktopShortcut(false, false);
                 if (File.Exists(AppSettings.SettingsPath)) File.Delete(AppSettings.SettingsPath);
+                VramBoostController.ClearSavedState();
                 MessageBox.Show("ZeroHookHUD auto-start and settings have been removed. Exiting now.", "ZeroHookHUD Uninstalled", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 _onUninstallExit();
             } catch (Exception ex) {
@@ -1047,6 +1256,7 @@ namespace ZeroHookHUD {
 
         protected override void Dispose(bool disposing) {
             if (disposing) {
+                if (_boostPollTimer != null) { _boostPollTimer.Stop(); _boostPollTimer.Dispose(); _boostPollTimer = null; }
                 _fTitle.Dispose(); _fSub.Dispose(); _fSec.Dispose(); _fBody.Dispose(); _fVal.Dispose(); _fBtn.Dispose();
             }
             base.Dispose(disposing);
@@ -1441,6 +1651,272 @@ namespace ZeroHookHUD {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 _fTitle.Dispose(); _fSub.Dispose(); _fTime.Dispose(); _fBadge.Dispose(); _fGame.Dispose(); _fBtn.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal class VramBoostSettingsForm : Form {
+        private readonly double _scale;
+        private readonly AppSettings _settings;
+        private readonly Font _fTitle = new Font("Segoe UI Semibold", 13f, FontStyle.Regular);
+        private readonly Font _fSub   = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        private readonly Font _fRow   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+        private readonly Font _fDesc  = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+        private readonly Font _fBtn   = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+
+        private int S(double v) { return (int)Math.Round(v * _scale); }
+
+        public VramBoostSettingsForm(double dpiScale, AppSettings settings, Icon icon) {
+            _scale = dpiScale;
+            _settings = settings;
+            if (icon != null) this.Icon = icon;
+
+            Color cBg        = Color.FromArgb(15, 18, 24);
+            Color cCard      = Color.FromArgb(23, 27, 36);
+            Color cBorder    = Color.FromArgb(40, 47, 62);
+            Color cText      = Color.FromArgb(232, 236, 242);
+            Color cMuted     = Color.FromArgb(148, 160, 180);
+            Color cAccent    = Color.FromArgb(52, 199, 132);
+            Color cAccentBtn = Color.FromArgb(34, 158, 104);
+            Color cAccentHov = Color.FromArgb(44, 180, 120);
+            Color cBtnHov    = Color.FromArgb(34, 40, 52);
+
+            int winW  = S(600);
+            int pad   = S(20);
+            int cardW = winW - pad * 2;
+
+            this.Text = "ZeroHookHUD — VRAM Boost Settings";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = cBg;
+            this.ForeColor = cText;
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.KeyPreview = true;
+            this.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) this.Close(); };
+            this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
+
+            this.Controls.Add(new Label {
+                Text = "VRAM Boost — Game Mode Settings",
+                Font = _fTitle,
+                ForeColor = cText,
+                UseMnemonic = false,
+                AutoSize = true,
+                Location = new Point(pad, S(14))
+            });
+
+            this.Controls.Add(new Label {
+                Text = "Choose which VRAM-heavy features to turn off when VRAM Boost is enabled.",
+                Font = _fSub,
+                ForeColor = cMuted,
+                UseMnemonic = false,
+                AutoSize = true,
+                Location = new Point(pad, S(42))
+            });
+
+            var items = new[] {
+                Tuple.Create("Turn off secondary monitors",
+                    "Switches to primary display only (pauses AIDA64 if active). Restores on exit.",
+                    _settings.BoostDisableMonitors),
+                Tuple.Create("Turn off NVIDIA Overlay",
+                    "Disables ShadowPlay & stops NVIDIA Container. Re-enables on exit.",
+                    _settings.BoostDisableNvidiaOverlay),
+                Tuple.Create("Refresh Windows Desktop Manager",
+                    "Refreshes the Windows compositor to immediately reclaim stale GPU memory.",
+                    _settings.BoostRefreshDwm),
+                Tuple.Create("Close Chromium-based browsers",
+                    "Gracefully closes Chrome, Edge, Brave, Opera, Vivaldi & Arc. Tabs restore.",
+                    _settings.BoostCloseBrowsers),
+                Tuple.Create("Pause Wallpaper Engine",
+                    "Stops animated desktop wallpapers to free GPU memory. Relaunches on exit.",
+                    _settings.BoostPauseWallpaperEngine),
+                Tuple.Create("Close Discord & Spotify",
+                    "Closes GPU-accelerated Electron apps (leaves active voice calls). Relaunches on exit.",
+                    _settings.BoostCloseElectronApps)
+            };
+
+            int rowH  = S(72);
+            int cardY = S(68);
+            int cardH = S(16) + items.Length * rowH;
+
+            var card = new RoundedPanel {
+                Location = new Point(pad, cardY),
+                Size = new Size(cardW, cardH),
+                BackColor = cCard,
+                FillColor = cCard,
+                BorderColor = cBorder,
+                Radius = S(10)
+            };
+
+            var toggles = new ToggleRow[items.Length];
+            var badgeLabels = new Label[items.Length];
+            for (int i = 0; i < items.Length; i++) {
+                int y = S(8) + i * rowH;
+                var tog = new ToggleRow(items[i].Item1, items[i].Item3, _scale, _fRow) {
+                    Size = new Size(cardW - S(24), S(24)),
+                    Location = new Point(S(12), y)
+                };
+                card.Controls.Add(tog);
+                toggles[i] = tog;
+
+                card.Controls.Add(new Label {
+                    Text = items[i].Item2,
+                    Font = _fDesc,
+                    ForeColor = cMuted,
+                    BackColor = Color.Transparent,
+                    UseMnemonic = false,
+                    Size = new Size(cardW - S(36), S(18)),
+                    Location = new Point(S(18), y + S(25))
+                });
+
+                var lblLive = new Label {
+                    Text = "Measuring live VRAM...",
+                    Font = _fDesc,
+                    ForeColor = cMuted,
+                    BackColor = Color.Transparent,
+                    UseMnemonic = false,
+                    Size = new Size(cardW - S(36), S(18)),
+                    Location = new Point(S(18), y + S(44))
+                };
+                card.Controls.Add(lblLive);
+                badgeLabels[i] = lblLive;
+            }
+
+            card.Paint += (s, e) => {
+                using (var divPen = new Pen(Color.FromArgb(34, 40, 54), 1f)) {
+                    for (int i = 0; i < items.Length - 1; i++) {
+                        int divY = S(8) + (i + 1) * rowH - S(3);
+                        e.Graphics.DrawLine(divPen, S(16), divY, cardW - S(16), divY);
+                    }
+                }
+            };
+            this.Controls.Add(card);
+
+            VramBoostProbe probe = null;
+            int estY = cardY + cardH + S(12);
+            int estH = S(34);
+            var estCard = new RoundedPanel {
+                Location = new Point(pad, estY),
+                Size = new Size(cardW, estH),
+                BackColor = Color.FromArgb(20, 32, 28),
+                FillColor = Color.FromArgb(20, 32, 28),
+                BorderColor = Color.FromArgb(75, 52, 199, 132),
+                Radius = S(8)
+            };
+            var lblEst = new Label {
+                Text = "Measuring live VRAM & RAM usage...",
+                Font = _fRow,
+                ForeColor = cAccent,
+                BackColor = Color.Transparent,
+                UseMnemonic = false,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Size = new Size(cardW - S(24), estH),
+                Location = new Point(S(12), 0)
+            };
+            estCard.Controls.Add(lblEst);
+            this.Controls.Add(estCard);
+
+            Action refreshEstimate = () => {
+                if (probe == null) return;
+                var est = VramBoostController.EstimateSavings(
+                    toggles[0].Checked, toggles[1].Checked, toggles[2].Checked,
+                    toggles[3].Checked, toggles[4].Checked, toggles[5].Checked,
+                    probe);
+                lblEst.Text = est.FormatSummary();
+                if (est.PerToggleBadges != null) {
+                    for (int i = 0; i < badgeLabels.Length && i < est.PerToggleBadges.Length; i++) {
+                        string bTxt = est.PerToggleBadges[i] ?? "";
+                        badgeLabels[i].Text = bTxt;
+                        bool hasLive = bTxt.IndexOf("Live:", StringComparison.OrdinalIgnoreCase) >= 0
+                            || bTxt.IndexOf("Desktop Manager live:", StringComparison.OrdinalIgnoreCase) >= 0;
+                        badgeLabels[i].ForeColor = (hasLive && toggles[i].Checked) ? cAccent : cMuted;
+                    }
+                }
+            };
+            for (int i = 0; i < toggles.Length; i++) {
+                toggles[i].CheckedChanged += (s, e) => refreshEstimate();
+            }
+
+            bool probing = false;
+            Action pollLive = () => {
+                if (probing || this.IsDisposed) return;
+                probing = true;
+                var t = new System.Threading.Thread(() => {
+                    try {
+                        var measured = VramBoostController.CaptureProbe();
+                        if (!this.IsDisposed && this.IsHandleCreated) {
+                            this.BeginInvoke((Action)(() => {
+                                probe = measured;
+                                refreshEstimate();
+                            }));
+                        }
+                    } catch {
+                    } finally {
+                        probing = false;
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            };
+
+            var liveTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            liveTimer.Tick += (s, e) => pollLive();
+            this.Shown += (s, e) => { pollLive(); liveTimer.Start(); };
+            this.FormClosed += (s, e) => { liveTimer.Stop(); liveTimer.Dispose(); };
+
+            int btnY = estY + estH + S(12);
+            int btnH = S(34);
+            int btnSaveW = S(132);
+            int btnCancelW = S(96);
+
+            var btnCancel = new RoundedButton {
+                Text = "Cancel",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = cCard,
+                HoverFillColor = cBtnHov,
+                BorderColor = cBorder,
+                HoverBorderColor = Color.FromArgb(72, 84, 108),
+                TextColor = cText,
+                Size = new Size(btnCancelW, btnH),
+                Location = new Point(winW - pad - btnSaveW - S(10) - btnCancelW, btnY)
+            };
+            btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
+            this.Controls.Add(btnCancel);
+
+            var btnSave = new RoundedButton {
+                Text = "Save Settings",
+                Font = _fBtn,
+                Radius = S(8),
+                FillColor = cAccentBtn,
+                HoverFillColor = cAccentHov,
+                BorderColor = Color.FromArgb(80, 96, 224, 160),
+                HoverBorderColor = cAccent,
+                TextColor = Color.White,
+                Size = new Size(btnSaveW, btnH),
+                Location = new Point(winW - pad - btnSaveW, btnY)
+            };
+            btnSave.Click += (s, e) => {
+                _settings.BoostDisableMonitors      = toggles[0].Checked;
+                _settings.BoostDisableNvidiaOverlay = toggles[1].Checked;
+                _settings.BoostRefreshDwm           = toggles[2].Checked;
+                _settings.BoostCloseBrowsers        = toggles[3].Checked;
+                _settings.BoostPauseWallpaperEngine = toggles[4].Checked;
+                _settings.BoostCloseElectronApps    = toggles[5].Checked;
+                try { _settings.Save(); } catch {}
+                this.DialogResult = DialogResult.OK;
+                this.Close();
+            };
+            this.Controls.Add(btnSave);
+
+            this.ClientSize = new Size(winW, btnY + btnH + S(18));
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _fTitle.Dispose(); _fSub.Dispose(); _fRow.Dispose(); _fDesc.Dispose(); _fBtn.Dispose();
             }
             base.Dispose(disposing);
         }
