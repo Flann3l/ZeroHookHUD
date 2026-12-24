@@ -31,6 +31,7 @@ namespace ZeroHookHUD {
 
         public bool ShowFps         = true;
         public bool ShowStatsAlways = false;
+        public bool EnableHotkeys   = true;
         public string Corner        = "TopRight";
         public int  OffsetX         = 16;
         public int  OffsetY         = 16;
@@ -68,6 +69,7 @@ namespace ZeroHookHUD {
                     bool b; int n;
                     if (k.Equals("ShowFps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowFps = b;
                     else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
+                    else if (k.Equals("EnableHotkeys", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.EnableHotkeys = b;
                     else if (k.Equals("Corner", StringComparison.OrdinalIgnoreCase)) s.Corner = NormalizeCorner(v);
                     else if (k.Equals("OffsetX", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetX = Clamp(n, 0, 500);
                     else if (k.Equals("OffsetY", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetY = Clamp(n, 0, 500);
@@ -88,6 +90,7 @@ namespace ZeroHookHUD {
             sb.AppendLine("# ZeroHookHUD Settings");
             sb.AppendLine("ShowFps=" + ShowFps);
             sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
+            sb.AppendLine("EnableHotkeys=" + EnableHotkeys);
             sb.AppendLine("Corner=" + NormalizeCorner(Corner));
             sb.AppendLine("OffsetX=" + OffsetX);
             sb.AppendLine("OffsetY=" + OffsetY);
@@ -1118,6 +1121,7 @@ namespace ZeroHookHUD {
 
         private CheckBox _chkShowFps;
         private CheckBox _chkAlwaysStats;
+        private CheckBox _chkHotkeys;
         private CheckBox _chkAutoStart;
         private CheckBox _chkShortcut;
         private string _selectedCorner;
@@ -1185,15 +1189,16 @@ namespace ZeroHookHUD {
 
             // Card 1: Overlay & Startup
             int cardOptsY = S(80);
-            int cardOptsH = S(168);
+            int cardOptsH = S(198);
             var cardOpts = NewCard(pad, cardOptsY, cardW, cardOptsH);
             this.Controls.Add(cardOpts);
             AddSectionHeader(cardOpts, "OVERLAY & STARTUP");
 
             _chkShowFps     = AddCheckRow(cardOpts, "Show FPS counter while a game is in focus",                    S(40),  _settings.ShowFps);
             _chkAlwaysStats = AddCheckRow(cardOpts, "Always show compact VRAM / GPU / RAM stats (off = alert-only)", S(70),  _settings.ShowStatsAlways);
-            _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(100), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
-            _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(130), File.Exists(AppSettings.DesktopLnk));
+            _chkHotkeys     = AddCheckRow(cardOpts, "Global hotkeys: Ctrl+Alt+F10 (hide/show), Ctrl+Alt+F11 (mode)", S(100), _settings.EnableHotkeys);
+            _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(130), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
+            _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(160), File.Exists(AppSettings.DesktopLnk));
 
             // Card 2: HUD Position & Appearance
             int cardPosY = cardOptsY + cardOptsH + S(14);
@@ -1396,6 +1401,7 @@ namespace ZeroHookHUD {
             try {
                 _chkShowFps.Checked     = _settings.ShowFps;
                 _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
+                _chkHotkeys.Checked     = _settings.EnableHotkeys;
                 _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
                 _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
                 _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
@@ -1423,6 +1429,7 @@ namespace ZeroHookHUD {
 
                 _settings.ShowFps         = _chkShowFps.Checked;
                 _settings.ShowStatsAlways = _chkAlwaysStats.Checked;
+                _settings.EnableHotkeys   = _chkHotkeys.Checked;
                 _settings.Corner          = _selectedCorner;
                 _settings.OffsetX         = (int)_numOffsetX.Value;
                 _settings.OffsetY         = (int)_numOffsetY.Value;
@@ -1532,6 +1539,55 @@ namespace ZeroHookHUD {
         }
     }
 
+    internal sealed class GlobalHotkeyHost : NativeWindow, IDisposable {
+        private const int WM_HOTKEY    = 0x0312;
+        private const uint MOD_ALT     = 0x0001;
+        private const uint MOD_CONTROL = 0x0002;
+        private const uint MOD_NOREPEAT = 0x4000;
+
+        public const int ID_TOGGLE_OVERLAY = 1;
+        public const int ID_TOGGLE_MODE    = 2;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        private readonly Action<int> _onHotkey;
+        private bool _registered;
+
+        public GlobalHotkeyHost(Action<int> onHotkey) {
+            _onHotkey = onHotkey;
+            CreateHandle(new CreateParams());
+        }
+
+        public void SetEnabled(bool enable) {
+            if (enable && !_registered) {
+                uint mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+                RegisterHotKey(this.Handle, ID_TOGGLE_OVERLAY, mods, (uint)Keys.F10);
+                RegisterHotKey(this.Handle, ID_TOGGLE_MODE,    mods, (uint)Keys.F11);
+                _registered = true;
+            } else if (!enable && _registered) {
+                UnregisterHotKey(this.Handle, ID_TOGGLE_OVERLAY);
+                UnregisterHotKey(this.Handle, ID_TOGGLE_MODE);
+                _registered = false;
+            }
+        }
+
+        protected override void WndProc(ref Message m) {
+            if (m.Msg == WM_HOTKEY && _onHotkey != null) {
+                _onHotkey(m.WParam.ToInt32());
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose() {
+            SetEnabled(false);
+            if (this.Handle != IntPtr.Zero) DestroyHandle();
+        }
+    }
+
     internal static class Program {
         private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "ZeroHookHUD_error.log");
         private const string ShowSettingsEventName = "Local\\ZeroHookHUD_ShowSettings";
@@ -1619,6 +1675,7 @@ namespace ZeroHookHUD {
                 using (var menu = new ContextMenuStrip())
                 using (var timer = new System.Windows.Forms.Timer()) {
                     bool vramAlerting = false;
+                    bool hudPaused = false;
                     bool liveTestMode = false;
                     AppSettings liveTestDraft = null;
                     int liveTestPhase = 0;
@@ -1687,17 +1744,38 @@ namespace ZeroHookHUD {
                         }
                     };
 
+                    ToolStripMenuItem itemPause = null;
                     ToolStripMenuItem itemFps = null;
                     ToolStripMenuItem itemMode = null;
+                    GlobalHotkeyHost hotkeyHost = null;
 
                     Action syncMenuLabels = () => {
                         if (!liveTestMode) overlay.ApplyAppearance(settings);
+                        if (hotkeyHost != null) hotkeyHost.SetEnabled(settings.EnableHotkeys);
+                        if (itemPause != null) itemPause.Text = hudPaused ? "Overlay: Paused (Ctrl+Alt+F10)" : "Overlay: Active (Ctrl+Alt+F10)";
                         if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
-                        if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Stats Bar: Always Visible" : "Stats Bar: Alert-Only";
+                        if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Mode: Full Stats (Ctrl+Alt+F11)" : "Mode: Alert-Only (Ctrl+Alt+F11)";
                     };
+
+                    hotkeyHost = new GlobalHotkeyHost((id) => {
+                        if (id == GlobalHotkeyHost.ID_TOGGLE_OVERLAY) {
+                            hudPaused = !hudPaused;
+                            if (hudPaused && !liveTestMode) overlay.UpdateAlerts(null);
+                            syncMenuLabels();
+                        } else if (id == GlobalHotkeyHost.ID_TOGGLE_MODE) {
+                            settings.ShowStatsAlways = !settings.ShowStatsAlways;
+                            try { settings.Save(); } catch {}
+                            if (settingsForm != null && !settingsForm.IsDisposed && settingsForm.Visible) {
+                                settingsForm.SyncFromSettings();
+                            }
+                            syncMenuLabels();
+                        }
+                    });
+                    hotkeyHost.SetEnabled(settings.EnableHotkeys);
 
                     Action exitApp = () => {
                         timer.Stop();
+                        if (hotkeyHost != null) { hotkeyHost.Dispose(); hotkeyHost = null; }
                         tray.Visible = false;
                         if (settingsForm != null && !settingsForm.IsDisposed) {
                             settingsForm.Dispose();
@@ -1726,6 +1804,13 @@ namespace ZeroHookHUD {
                     itemSettings.Font = new Font(itemSettings.Font, FontStyle.Bold);
                     itemSettings.Click += (s, e) => openSettings();
 
+                    itemPause = new ToolStripMenuItem();
+                    itemPause.Click += (s, e) => {
+                        hudPaused = !hudPaused;
+                        if (hudPaused && !liveTestMode) overlay.UpdateAlerts(null);
+                        syncMenuLabels();
+                    };
+
                     itemFps = new ToolStripMenuItem();
                     itemFps.Click += (s, e) => {
                         settings.ShowFps = !settings.ShowFps;
@@ -1750,6 +1835,7 @@ namespace ZeroHookHUD {
 
                     menu.Items.Add(itemSettings);
                     menu.Items.Add(new ToolStripSeparator());
+                    menu.Items.Add(itemPause);
                     menu.Items.Add(itemFps);
                     menu.Items.Add(itemMode);
                     menu.Items.Add(itemTest);
@@ -1876,7 +1962,7 @@ namespace ZeroHookHUD {
                             if (tip.Length > 0) tray.Text = tip;
 
                             var displayLines = new List<AlertLine>();
-                            if (isGameActive) {
+                            if (isGameActive && !hudPaused) {
                                 if (settings.ShowFps) {
                                     displayLines.Add(new AlertLine(fps + " FPS", ColGreenAccent, ColGreenBg));
                                 }
@@ -1905,6 +1991,7 @@ namespace ZeroHookHUD {
                         LogError("Fatal error", ex);
                     } finally {
                         try { timer.Stop(); } catch {}
+                        try { if (hotkeyHost != null) hotkeyHost.Dispose(); } catch {}
                         try { tray.Visible = false; } catch {}
                         try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Dispose(); } catch {}
                         try { HardwareNative.nvmlShutdown(); } catch {}

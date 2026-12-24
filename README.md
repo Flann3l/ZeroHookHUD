@@ -21,7 +21,10 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
   - **CPU Throttling & Contention:** Flags sustained clock drops below base frequency under load and severe thread queue starvation.
   - **RAM Pressure / Paging:** Alerts when system memory is nearly exhausted or paging.
 - **Translucent Glass HUD:** Per-pixel alpha-blended (`UpdateLayeredWindow`), click-through, DPI-aware, and non-activating.
-- **System Tray Controls:** Toggle FPS visibility, switch between alert-only and always-visible stats, or trigger a 5-second **Preview Alerts** demo from the tray icon.
+- **Global Hotkeys (Zero-Hook `RegisterHotKey`):**
+  - `Ctrl + Alt + F10` — Temporarily hide/show the overlay
+  - `Ctrl + Alt + F11` — Toggle between **Alert-Only** and **Full Stats** mode
+- **System Tray & Live Settings GUI:** Double-click the tray icon anytime to tune position, offsets, opacity, scale, thresholds, hotkeys, or auto-start with a live rotating **Test HUD** preview.
 
 ## Alert Reference
 
