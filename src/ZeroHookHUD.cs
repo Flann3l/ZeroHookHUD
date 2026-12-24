@@ -1260,6 +1260,7 @@ namespace ZeroHookHUD {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                using (var appIcon = AppIconFactory.CreateHudIcon(32))
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName))
                 using (var fpsTracker = new EtwFpsTracker())
                 using (var cpuMon = new CpuMonitor())
@@ -1345,11 +1346,20 @@ namespace ZeroHookHUD {
                     Action syncMenuLabels = () => {
                         if (!liveTestMode) overlay.ApplyAppearance(settings);
                         if (hotkeyHost != null) hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode);
-                        string hkOv = string.IsNullOrWhiteSpace(settings.HotkeyToggleOverlay) || settings.HotkeyToggleOverlay == "None" ? "" : (" (" + settings.HotkeyToggleOverlay + ")");
-                        string hkMd = string.IsNullOrWhiteSpace(settings.HotkeyToggleMode) || settings.HotkeyToggleMode == "None" ? "" : (" (" + settings.HotkeyToggleMode + ")");
-                        if (itemPause != null) itemPause.Text = (hudPaused ? "Overlay: Paused" : "Overlay: Active") + hkOv;
-                        if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
-                        if (itemMode != null) itemMode.Text = (settings.ShowStatsAlways ? "Mode: Full Stats" : "Mode: Alert-Only") + hkMd;
+                        string hkOv = string.IsNullOrWhiteSpace(settings.HotkeyToggleOverlay) || settings.HotkeyToggleOverlay == "None" ? "" : ("   " + settings.HotkeyToggleOverlay);
+                        string hkMd = string.IsNullOrWhiteSpace(settings.HotkeyToggleMode) || settings.HotkeyToggleMode == "None" ? "" : ("   " + settings.HotkeyToggleMode);
+                        if (itemPause != null) {
+                            itemPause.Text = (hudPaused ? "Overlay Paused" : "Overlay Active") + hkOv;
+                            itemPause.Checked = !hudPaused;
+                        }
+                        if (itemFps != null) {
+                            itemFps.Text = "Show FPS Counter";
+                            itemFps.Checked = settings.ShowFps;
+                        }
+                        if (itemMode != null) {
+                            itemMode.Text = (settings.ShowStatsAlways ? "Full Stats Mode" : "Alert-Only Mode") + hkMd;
+                            itemMode.Checked = settings.ShowStatsAlways;
+                        }
                     };
 
                     hotkeyHost = new GlobalHotkeyHost((id) => {
@@ -1382,6 +1392,7 @@ namespace ZeroHookHUD {
                     Action openSettings = () => {
                         if (settingsForm == null || settingsForm.IsDisposed) {
                             settingsForm = new SettingsForm(settings, syncMenuLabels, setLiveTest, exitApp);
+                            settingsForm.Icon = appIcon;
                         } else {
                             settingsForm.SyncFromSettings();
                         }
@@ -1390,16 +1401,30 @@ namespace ZeroHookHUD {
                         settingsForm.Activate();
                     };
 
-                    tray.Icon = SystemIcons.Information;
+                    tray.Icon = appIcon;
                     tray.Text = "ZeroHookHUD (double-click for Settings)";
                     tray.Visible = true;
                     tray.DoubleClick += (s, e) => openSettings();
 
-                    var itemSettings = new ToolStripMenuItem("Settings...");
-                    itemSettings.Font = new Font(itemSettings.Font, FontStyle.Bold);
+                    menu.Renderer = new DarkMenuRenderer();
+                    menu.Font = new Font("Segoe UI", 9.25f, FontStyle.Regular);
+                    menu.ShowImageMargin = true;
+                    menu.ShowCheckMargin = true;
+                    menu.Padding = new Padding(2, 5, 2, 5);
+                    menu.BackColor = Color.FromArgb(20, 24, 32);
+
+                    var itemHeader = new ToolStripMenuItem("ZeroHookHUD");
+                    itemHeader.Enabled = false;
+                    itemHeader.Font = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+                    itemHeader.Padding = new Padding(0, 3, 8, 3);
+
+                    var itemSettings = new ToolStripMenuItem("Open Settings...");
+                    itemSettings.Font = new Font("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+                    itemSettings.Padding = new Padding(0, 4, 8, 4);
                     itemSettings.Click += (s, e) => openSettings();
 
                     itemPause = new ToolStripMenuItem();
+                    itemPause.Padding = new Padding(0, 4, 8, 4);
                     itemPause.Click += (s, e) => {
                         hudPaused = !hudPaused;
                         if (hudPaused && !liveTestMode) overlay.UpdateAlerts(null);
@@ -1407,6 +1432,7 @@ namespace ZeroHookHUD {
                     };
 
                     itemFps = new ToolStripMenuItem();
+                    itemFps.Padding = new Padding(0, 4, 8, 4);
                     itemFps.Click += (s, e) => {
                         settings.ShowFps = !settings.ShowFps;
                         try { settings.Save(); } catch {}
@@ -1414,6 +1440,7 @@ namespace ZeroHookHUD {
                     };
 
                     itemMode = new ToolStripMenuItem();
+                    itemMode.Padding = new Padding(0, 4, 8, 4);
                     itemMode.Click += (s, e) => {
                         settings.ShowStatsAlways = !settings.ShowStatsAlways;
                         try { settings.Save(); } catch {}
@@ -1421,13 +1448,18 @@ namespace ZeroHookHUD {
                     };
 
                     var itemTest = new ToolStripMenuItem("Preview Alerts (5s)");
+                    itemTest.Padding = new Padding(0, 4, 8, 4);
                     itemTest.Click += (s, e) => triggerPreview5s();
 
                     var itemExit = new ToolStripMenuItem("Exit ZeroHookHUD");
+                    itemExit.Tag = "danger";
+                    itemExit.Padding = new Padding(0, 4, 8, 4);
                     itemExit.Click += (s, e) => exitApp();
 
                     syncMenuLabels();
 
+                    menu.Items.Add(itemHeader);
+                    menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemSettings);
                     menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(itemPause);

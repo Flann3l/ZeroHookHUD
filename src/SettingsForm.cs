@@ -4,9 +4,135 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ZeroHookHUD {
+    internal static class AppIconFactory {
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        public static Icon CreateHudIcon(int size = 32) {
+            using (var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb)) {
+                using (var g = Graphics.FromImage(bmp)) {
+                    g.Clear(Color.Transparent);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                    float pad = size * 0.06f;
+                    var bgRect = new RectangleF(pad, pad, size - pad * 2f - 1f, size - pad * 2f - 1f);
+                    float radius = size * 0.24f;
+
+                    using (var bgPath = UiDraw.RoundedRect(bgRect, radius))
+                    using (var bgBr = new LinearGradientBrush(bgRect, Color.FromArgb(24, 30, 42), Color.FromArgb(14, 17, 24), 45f))
+                    using (var bdrPen = new Pen(Color.FromArgb(165, 52, 199, 132), Math.Max(1.2f, size * 0.055f))) {
+                        g.FillPath(bgBr, bgPath);
+                        g.DrawPath(bdrPen, bgPath);
+                    }
+
+                    // Minimalist HUD pill silhouette inside the badge (emerald dot + crisp bar lines)
+                    float dotD = size * 0.22f;
+                    float dotX = size * 0.20f;
+                    float midY = size * 0.50f;
+                    using (var glowBr = new SolidBrush(Color.FromArgb(65, 52, 199, 132)))
+                    using (var dotBr  = new SolidBrush(Color.FromArgb(72, 224, 152))) {
+                        g.FillEllipse(glowBr, dotX - size * 0.05f, midY - dotD / 2f - size * 0.05f, dotD + size * 0.10f, dotD + size * 0.10f);
+                        g.FillEllipse(dotBr, dotX, midY - dotD / 2f, dotD, dotD);
+                    }
+
+                    // Two sleek horizontal readout bars to the right of the dot
+                    float barX = size * 0.49f;
+                    float barW1 = size * 0.31f;
+                    float barW2 = size * 0.22f;
+                    float barH = Math.Max(2f, size * 0.10f);
+                    using (var br1 = new SolidBrush(Color.FromArgb(236, 240, 246)))
+                    using (var br2 = new SolidBrush(Color.FromArgb(140, 154, 176)))
+                    using (var p1 = UiDraw.RoundedRect(new RectangleF(barX, midY - barH * 1.15f, barW1, barH), barH / 2f))
+                    using (var p2 = UiDraw.RoundedRect(new RectangleF(barX, midY + barH * 0.25f, barW2, barH), barH / 2f)) {
+                        g.FillPath(br1, p1);
+                        g.FillPath(br2, p2);
+                    }
+                }
+
+                IntPtr hIcon = bmp.GetHicon();
+                try {
+                    using (var tmp = Icon.FromHandle(hIcon)) {
+                        return (Icon)tmp.Clone();
+                    }
+                } finally {
+                    DestroyIcon(hIcon);
+                }
+            }
+        }
+    }
+
+    internal class DarkMenuColorTable : ProfessionalColorTable {
+        public override Color ToolStripDropDownBackground { get { return Color.FromArgb(20, 24, 32); } }
+        public override Color MenuBorder                  { get { return Color.FromArgb(46, 54, 70); } }
+        public override Color MenuItemBorder              { get { return Color.Transparent; } }
+        public override Color MenuItemSelected            { get { return Color.FromArgb(34, 42, 56); } }
+        public override Color ImageMarginGradientBegin    { get { return Color.FromArgb(20, 24, 32); } }
+        public override Color ImageMarginGradientMiddle   { get { return Color.FromArgb(20, 24, 32); } }
+        public override Color ImageMarginGradientEnd      { get { return Color.FromArgb(20, 24, 32); } }
+        public override Color SeparatorDark               { get { return Color.FromArgb(40, 47, 62); } }
+        public override Color SeparatorLight              { get { return Color.Transparent; } }
+    }
+
+    internal class DarkMenuRenderer : ToolStripProfessionalRenderer {
+        public DarkMenuRenderer() : base(new DarkMenuColorTable()) {
+            this.RoundedEdges = false;
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
+            using (var pen = new Pen(Color.FromArgb(48, 56, 74), 1f)) {
+                e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+            }
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (e.Item.Selected && e.Item.Enabled) {
+                var r = new RectangleF(5, 2, e.Item.Width - 10, e.Item.Height - 4);
+                using (var path = UiDraw.RoundedRect(r, 6f))
+                using (var br = new SolidBrush(Color.FromArgb(35, 43, 58))) {
+                    g.FillPath(br, path);
+                }
+            }
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
+            int y = e.Item.Height / 2;
+            using (var pen = new Pen(Color.FromArgb(42, 49, 64), 1f)) {
+                e.Graphics.DrawLine(pen, 12, y, e.Item.Width - 12, y);
+            }
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            if (!e.Item.Enabled) {
+                e.TextColor = Color.FromArgb(52, 199, 132); // Header label
+            } else if (e.Item.Tag as string == "danger") {
+                e.TextColor = Color.FromArgb(242, 118, 118);
+            } else {
+                e.TextColor = e.Item.Selected ? Color.White : Color.FromArgb(228, 233, 240);
+            }
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) {
+            // Draw sleek emerald dot instead of default Win32 checkmark box
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int d = 7;
+            int x = e.ImageRectangle.X + (e.ImageRectangle.Width - d) / 2;
+            int y = e.ImageRectangle.Y + (e.ImageRectangle.Height - d) / 2;
+            using (var br = new SolidBrush(Color.FromArgb(52, 199, 132))) {
+                g.FillEllipse(br, x, y, d, d);
+            }
+        }
+    }
+
     internal static class UiDraw {
         public static GraphicsPath RoundedRect(RectangleF bounds, float radius) {
             float d = Math.Min(radius * 2f, Math.Min(bounds.Width, bounds.Height));
