@@ -61,7 +61,7 @@ Most gaming overlays clutter your screen with a constant wall of stats—or inje
 ## Quick Start
 
 ### Option 1: Download Single Executable (Recommended)
-1. Download **`ZeroHookHUD.exe`** (or `ZeroHookHUD-v1.1.0-win64.zip`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
+1. Download **`ZeroHookHUD.exe`** (or `ZeroHookHUD-v1.1.1-win64.zip`) from the **[Releases](https://github.com/Flann3l/ZeroHookHUD/releases)** page.
 2. *(Optional)* Verify the download integrity against `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash .\ZeroHookHUD.exe -Algorithm SHA256
