@@ -29,10 +29,11 @@ namespace ZeroHookHUD {
         public static readonly string DesktopLnk   = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "ZeroHookHUD.lnk");
         public const string TaskName = "ZeroHookHUD";
 
-        public bool ShowFps         = true;
-        public bool ShowStatsAlways = false;
-        public bool EnableHotkeys   = true;
-        public string Corner        = "TopRight";
+        public bool   ShowFps             = true;
+        public bool   ShowStatsAlways     = false;
+        public string HotkeyToggleOverlay = "Ctrl+Alt+F10";
+        public string HotkeyToggleMode    = "Ctrl+Alt+F11";
+        public string Corner              = "TopRight";
         public int  OffsetX         = 16;
         public int  OffsetY         = 16;
         public int  OpacityPct      = 100;
@@ -69,7 +70,8 @@ namespace ZeroHookHUD {
                     bool b; int n;
                     if (k.Equals("ShowFps", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowFps = b;
                     else if (k.Equals("ShowStatsAlways", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.ShowStatsAlways = b;
-                    else if (k.Equals("EnableHotkeys", StringComparison.OrdinalIgnoreCase) && bool.TryParse(v, out b)) s.EnableHotkeys = b;
+                    else if (k.Equals("HotkeyToggleOverlay", StringComparison.OrdinalIgnoreCase)) s.HotkeyToggleOverlay = string.IsNullOrWhiteSpace(v) ? "None" : v;
+                    else if (k.Equals("HotkeyToggleMode", StringComparison.OrdinalIgnoreCase)) s.HotkeyToggleMode = string.IsNullOrWhiteSpace(v) ? "None" : v;
                     else if (k.Equals("Corner", StringComparison.OrdinalIgnoreCase)) s.Corner = NormalizeCorner(v);
                     else if (k.Equals("OffsetX", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetX = Clamp(n, 0, 500);
                     else if (k.Equals("OffsetY", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out n)) s.OffsetY = Clamp(n, 0, 500);
@@ -90,7 +92,8 @@ namespace ZeroHookHUD {
             sb.AppendLine("# ZeroHookHUD Settings");
             sb.AppendLine("ShowFps=" + ShowFps);
             sb.AppendLine("ShowStatsAlways=" + ShowStatsAlways);
-            sb.AppendLine("EnableHotkeys=" + EnableHotkeys);
+            sb.AppendLine("HotkeyToggleOverlay=" + HotkeyToggleOverlay);
+            sb.AppendLine("HotkeyToggleMode=" + HotkeyToggleMode);
             sb.AppendLine("Corner=" + NormalizeCorner(Corner));
             sb.AppendLine("OffsetX=" + OffsetX);
             sb.AppendLine("OffsetY=" + OffsetY);
@@ -1121,11 +1124,15 @@ namespace ZeroHookHUD {
 
         private CheckBox _chkShowFps;
         private CheckBox _chkAlwaysStats;
-        private CheckBox _chkHotkeys;
         private CheckBox _chkAutoStart;
         private CheckBox _chkShortcut;
         private string _selectedCorner;
         private readonly Dictionary<string, Button> _cornerButtons = new Dictionary<string, Button>();
+        private string _bindOverlay;
+        private string _bindMode;
+        private Button _btnBindOverlay;
+        private Button _btnBindMode;
+        private int _capturingSlot = 0; // 0 = none, 1 = overlay, 2 = mode
         private NumericUpDown _numOffsetX;
         private NumericUpDown _numOffsetY;
         private NumericUpDown _numOpacity;
@@ -1162,6 +1169,8 @@ namespace ZeroHookHUD {
             this.BackColor = _cBg;
             this.ForeColor = _cText;
             this.AutoScaleMode = AutoScaleMode.None;
+            this.KeyPreview = true;
+            this.KeyDown += OnFormKeyDown;
             this.HandleCreated += (s, e) => HardwareNative.EnableDarkTitleBar(this.Handle);
             this.FormClosing += (s, e) => {
                 if (e.CloseReason == CloseReason.UserClosing) {
@@ -1189,16 +1198,15 @@ namespace ZeroHookHUD {
 
             // Card 1: Overlay & Startup
             int cardOptsY = S(80);
-            int cardOptsH = S(198);
+            int cardOptsH = S(166);
             var cardOpts = NewCard(pad, cardOptsY, cardW, cardOptsH);
             this.Controls.Add(cardOpts);
             AddSectionHeader(cardOpts, "OVERLAY & STARTUP");
 
             _chkShowFps     = AddCheckRow(cardOpts, "Show FPS counter while a game is in focus",                    S(40),  _settings.ShowFps);
             _chkAlwaysStats = AddCheckRow(cardOpts, "Always show compact VRAM / GPU / RAM stats (off = alert-only)", S(70),  _settings.ShowStatsAlways);
-            _chkHotkeys     = AddCheckRow(cardOpts, "Global hotkeys: Ctrl+Alt+F10 (hide/show), Ctrl+Alt+F11 (mode)", S(100), _settings.EnableHotkeys);
-            _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(130), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
-            _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(160), File.Exists(AppSettings.DesktopLnk));
+            _chkAutoStart   = AddCheckRow(cardOpts, "Auto-start at Windows login (Task Scheduler, no UAC prompt)",   S(100), SystemIntegration.IsAutoStartEnabled() || _settings.IsFirstRun);
+            _chkShortcut    = AddCheckRow(cardOpts, "Create Desktop shortcut",                                       S(130), File.Exists(AppSettings.DesktopLnk));
 
             // Card 2: HUD Position & Appearance
             int cardPosY = cardOptsY + cardOptsH + S(14);
@@ -1241,9 +1249,39 @@ namespace ZeroHookHUD {
             _numOpacity.Increment = 5;
             _numUiScale.Increment = 5;
 
-            // Card 3: Thresholds
-            int cardThreshY = cardPosY + cardPosH + S(14);
-            int cardThreshH = S(102);
+            // Card 3: Global Hotkeys
+            int cardHkY = cardPosY + cardPosH + S(12);
+            int cardHkH = S(94);
+            var cardHk = NewCard(pad, cardHkY, cardW, cardHkH);
+            this.Controls.Add(cardHk);
+            AddSectionHeader(cardHk, "GLOBAL HOTKEYS  (click to rebind, Esc to clear)");
+
+            _bindOverlay = _settings.HotkeyToggleOverlay;
+            _bindMode    = _settings.HotkeyToggleMode;
+
+            int hkGap  = S(14);
+            int hkColW = (cardW - S(32) - hkGap) / 2;
+
+            cardHk.Controls.Add(new Label { Text = "Toggle Overlay (Hide / Show)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16), S(36)) });
+            _btnBindOverlay = new Button {
+                Font = _fSub, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                Size = new Size(hkColW, S(28)), Location = new Point(S(16), S(56))
+            };
+            _btnBindOverlay.Click += (s, e) => BeginCapture(1);
+            cardHk.Controls.Add(_btnBindOverlay);
+
+            cardHk.Controls.Add(new Label { Text = "Switch Mode (Alert-Only / Full)", Font = _fSub, ForeColor = _cMuted, AutoSize = true, Location = new Point(S(16) + hkColW + hkGap, S(36)) });
+            _btnBindMode = new Button {
+                Font = _fSub, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                Size = new Size(hkColW, S(28)), Location = new Point(S(16) + hkColW + hkGap, S(56))
+            };
+            _btnBindMode.Click += (s, e) => BeginCapture(2);
+            cardHk.Controls.Add(_btnBindMode);
+            UpdateBindButtons();
+
+            // Card 4: Thresholds
+            int cardThreshY = cardHkY + cardHkH + S(12);
+            int cardThreshH = S(98);
             var cardThresh = NewCard(pad, cardThreshY, cardW, cardThreshH);
             this.Controls.Add(cardThresh);
             AddSectionHeader(cardThresh, "ALERT THRESHOLDS");
@@ -1386,6 +1424,69 @@ namespace ZeroHookHUD {
             _onTestPreview(null);
         }
 
+        private void BeginCapture(int slot) {
+            _capturingSlot = (_capturingSlot == slot) ? 0 : slot;
+            UpdateBindButtons();
+            if (_capturingSlot != 0) {
+                _lblStatus.ForeColor = _cAccent;
+                _lblStatus.Text = "Press desired key combination (or Esc to clear)...";
+            }
+        }
+
+        private void OnFormKeyDown(object sender, KeyEventArgs e) {
+            if (_capturingSlot == 0) return;
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+
+            if (e.KeyCode == Keys.Escape) {
+                if (_capturingSlot == 1) _bindOverlay = "None";
+                else if (_capturingSlot == 2) _bindMode = "None";
+                _capturingSlot = 0;
+                UpdateBindButtons();
+                _lblStatus.ForeColor = _cMuted;
+                _lblStatus.Text = "Hotkey cleared. Click Save & Apply to confirm.";
+                return;
+            }
+
+            if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.ShiftKey || e.KeyCode == Keys.Menu ||
+                e.KeyCode == Keys.LControlKey || e.KeyCode == Keys.RControlKey ||
+                e.KeyCode == Keys.LShiftKey || e.KeyCode == Keys.RShiftKey ||
+                e.KeyCode == Keys.LMenu || e.KeyCode == Keys.RMenu ||
+                e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin) {
+                return;
+            }
+
+            string combo = GlobalHotkeyHost.FormatCombo(e.Control, e.Alt, e.Shift, e.KeyCode);
+            if (_capturingSlot == 1) _bindOverlay = combo;
+            else if (_capturingSlot == 2) _bindMode = combo;
+            _capturingSlot = 0;
+            UpdateBindButtons();
+            _lblStatus.ForeColor = _cAccent;
+            _lblStatus.Text = "Bound to " + combo + ". Click Save & Apply to activate.";
+        }
+
+        private void UpdateBindButtons() {
+            StyleBindButton(_btnBindOverlay, _bindOverlay, _capturingSlot == 1);
+            StyleBindButton(_btnBindMode,    _bindMode,    _capturingSlot == 2);
+        }
+
+        private void StyleBindButton(Button b, string combo, bool capturing) {
+            if (b == null) return;
+            if (capturing) {
+                b.Text = "Press keys... (Esc = clear)";
+                b.BackColor = Color.FromArgb(30, 48, 42);
+                b.ForeColor = _cAccent;
+                b.FlatAppearance.BorderColor = _cAccent;
+                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(36, 58, 50);
+            } else {
+                b.Text = string.IsNullOrWhiteSpace(combo) ? "None" : combo.Replace("+", " + ");
+                b.BackColor = _cInputBg;
+                b.ForeColor = (b.Text == "None") ? _cMuted : _cText;
+                b.FlatAppearance.BorderColor = _cBorder;
+                b.FlatAppearance.MouseOverBackColor = _cBtnHov;
+            }
+        }
+
         private void UpdateCornerButtons() {
             foreach (var kv in _cornerButtons) {
                 bool active = kv.Key.Equals(_selectedCorner, StringComparison.OrdinalIgnoreCase);
@@ -1401,7 +1502,10 @@ namespace ZeroHookHUD {
             try {
                 _chkShowFps.Checked     = _settings.ShowFps;
                 _chkAlwaysStats.Checked = _settings.ShowStatsAlways;
-                _chkHotkeys.Checked     = _settings.EnableHotkeys;
+                _bindOverlay            = _settings.HotkeyToggleOverlay;
+                _bindMode               = _settings.HotkeyToggleMode;
+                _capturingSlot          = 0;
+                UpdateBindButtons();
                 _chkAutoStart.Checked   = SystemIntegration.IsAutoStartEnabled();
                 _chkShortcut.Checked    = File.Exists(AppSettings.DesktopLnk);
                 _selectedCorner         = AppSettings.NormalizeCorner(_settings.Corner);
@@ -1427,10 +1531,11 @@ namespace ZeroHookHUD {
                     _numVramCrit.Value = vCrit;
                 }
 
-                _settings.ShowFps         = _chkShowFps.Checked;
-                _settings.ShowStatsAlways = _chkAlwaysStats.Checked;
-                _settings.EnableHotkeys   = _chkHotkeys.Checked;
-                _settings.Corner          = _selectedCorner;
+                _settings.ShowFps             = _chkShowFps.Checked;
+                _settings.ShowStatsAlways     = _chkAlwaysStats.Checked;
+                _settings.HotkeyToggleOverlay = _bindOverlay;
+                _settings.HotkeyToggleMode    = _bindMode;
+                _settings.Corner              = _selectedCorner;
                 _settings.OffsetX         = (int)_numOffsetX.Value;
                 _settings.OffsetY         = (int)_numOffsetY.Value;
                 _settings.OpacityPct      = (int)_numOpacity.Value;
@@ -1540,9 +1645,10 @@ namespace ZeroHookHUD {
     }
 
     internal sealed class GlobalHotkeyHost : NativeWindow, IDisposable {
-        private const int WM_HOTKEY    = 0x0312;
-        private const uint MOD_ALT     = 0x0001;
-        private const uint MOD_CONTROL = 0x0002;
+        private const int  WM_HOTKEY    = 0x0312;
+        private const uint MOD_ALT      = 0x0001;
+        private const uint MOD_CONTROL  = 0x0002;
+        private const uint MOD_SHIFT    = 0x0004;
         private const uint MOD_NOREPEAT = 0x4000;
 
         public const int ID_TOGGLE_OVERLAY = 1;
@@ -1555,24 +1661,60 @@ namespace ZeroHookHUD {
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         private readonly Action<int> _onHotkey;
-        private bool _registered;
 
         public GlobalHotkeyHost(Action<int> onHotkey) {
             _onHotkey = onHotkey;
             CreateHandle(new CreateParams());
         }
 
-        public void SetEnabled(bool enable) {
-            if (enable && !_registered) {
-                uint mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-                RegisterHotKey(this.Handle, ID_TOGGLE_OVERLAY, mods, (uint)Keys.F10);
-                RegisterHotKey(this.Handle, ID_TOGGLE_MODE,    mods, (uint)Keys.F11);
-                _registered = true;
-            } else if (!enable && _registered) {
-                UnregisterHotKey(this.Handle, ID_TOGGLE_OVERLAY);
-                UnregisterHotKey(this.Handle, ID_TOGGLE_MODE);
-                _registered = false;
+        public static string FormatCombo(bool ctrl, bool alt, bool shift, Keys key) {
+            var parts = new List<string>();
+            if (ctrl)  parts.Add("Ctrl");
+            if (alt)   parts.Add("Alt");
+            if (shift) parts.Add("Shift");
+            parts.Add(key.ToString());
+            return string.Join("+", parts.ToArray());
+        }
+
+        public static bool TryParseCombo(string combo, out uint mods, out uint vk) {
+            mods = MOD_NOREPEAT;
+            vk = 0;
+            if (string.IsNullOrWhiteSpace(combo) || combo.Equals("None", StringComparison.OrdinalIgnoreCase)) return false;
+
+            string[] parts = combo.Split(new[] { '+' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string raw in parts) {
+                string p = raw.Trim();
+                if (p.Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || p.Equals("Control", StringComparison.OrdinalIgnoreCase)) {
+                    mods |= MOD_CONTROL;
+                } else if (p.Equals("Alt", StringComparison.OrdinalIgnoreCase)) {
+                    mods |= MOD_ALT;
+                } else if (p.Equals("Shift", StringComparison.OrdinalIgnoreCase)) {
+                    mods |= MOD_SHIFT;
+                } else {
+                    Keys parsed;
+                    if (Enum.TryParse(p, true, out parsed) && parsed != Keys.None) {
+                        vk = (uint)parsed;
+                    }
+                }
             }
+            return vk != 0;
+        }
+
+        public void ApplyBinds(string toggleOverlayCombo, string toggleModeCombo) {
+            UnregisterAll();
+            uint mods, vk;
+            if (TryParseCombo(toggleOverlayCombo, out mods, out vk)) {
+                RegisterHotKey(this.Handle, ID_TOGGLE_OVERLAY, mods, vk);
+            }
+            if (TryParseCombo(toggleModeCombo, out mods, out vk)) {
+                RegisterHotKey(this.Handle, ID_TOGGLE_MODE, mods, vk);
+            }
+        }
+
+        public void UnregisterAll() {
+            if (this.Handle == IntPtr.Zero) return;
+            UnregisterHotKey(this.Handle, ID_TOGGLE_OVERLAY);
+            UnregisterHotKey(this.Handle, ID_TOGGLE_MODE);
         }
 
         protected override void WndProc(ref Message m) {
@@ -1583,7 +1725,7 @@ namespace ZeroHookHUD {
         }
 
         public void Dispose() {
-            SetEnabled(false);
+            UnregisterAll();
             if (this.Handle != IntPtr.Zero) DestroyHandle();
         }
     }
@@ -1751,10 +1893,12 @@ namespace ZeroHookHUD {
 
                     Action syncMenuLabels = () => {
                         if (!liveTestMode) overlay.ApplyAppearance(settings);
-                        if (hotkeyHost != null) hotkeyHost.SetEnabled(settings.EnableHotkeys);
-                        if (itemPause != null) itemPause.Text = hudPaused ? "Overlay: Paused (Ctrl+Alt+F10)" : "Overlay: Active (Ctrl+Alt+F10)";
+                        if (hotkeyHost != null) hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode);
+                        string hkOv = string.IsNullOrWhiteSpace(settings.HotkeyToggleOverlay) || settings.HotkeyToggleOverlay == "None" ? "" : (" (" + settings.HotkeyToggleOverlay + ")");
+                        string hkMd = string.IsNullOrWhiteSpace(settings.HotkeyToggleMode) || settings.HotkeyToggleMode == "None" ? "" : (" (" + settings.HotkeyToggleMode + ")");
+                        if (itemPause != null) itemPause.Text = (hudPaused ? "Overlay: Paused" : "Overlay: Active") + hkOv;
                         if (itemFps != null) itemFps.Text = settings.ShowFps ? "FPS Counter: Shown" : "FPS Counter: Hidden";
-                        if (itemMode != null) itemMode.Text = settings.ShowStatsAlways ? "Mode: Full Stats (Ctrl+Alt+F11)" : "Mode: Alert-Only (Ctrl+Alt+F11)";
+                        if (itemMode != null) itemMode.Text = (settings.ShowStatsAlways ? "Mode: Full Stats" : "Mode: Alert-Only") + hkMd;
                     };
 
                     hotkeyHost = new GlobalHotkeyHost((id) => {
@@ -1771,7 +1915,7 @@ namespace ZeroHookHUD {
                             syncMenuLabels();
                         }
                     });
-                    hotkeyHost.SetEnabled(settings.EnableHotkeys);
+                    hotkeyHost.ApplyBinds(settings.HotkeyToggleOverlay, settings.HotkeyToggleMode);
 
                     Action exitApp = () => {
                         timer.Stop();
