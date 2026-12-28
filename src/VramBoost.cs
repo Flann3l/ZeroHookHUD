@@ -317,6 +317,7 @@ namespace ZeroHookHUD {
         public int ActiveDisplays;
         public int ConnectedDisplays;
         public int ExtraDisplays;
+        public int AdapterVramUsedMB;
         public bool HasNvidiaService;
         public bool NvidiaOverlayEnabled;
         public int DwmVramMB;
@@ -414,13 +415,36 @@ namespace ZeroHookHUD {
             public string[] AdapterDevicePaths;
         }
 
-        private static Dictionary<int, double> ReadLiveVramByPidMB() {
+        private static int ReadLiveAdapterVramUsedMB() {
+            double totalBytes = 0;
+            try {
+                var cat = new PerformanceCounterCategory("GPU Adapter Memory");
+                var data = cat.ReadCategory();
+                if (data.Contains("Dedicated Usage")) {
+                    var col = data["Dedicated Usage"];
+                    foreach (InstanceData inst in col.Values) {
+                        if (inst.RawValue > 0) totalBytes += inst.RawValue;
+                    }
+                }
+            } catch {}
+            return (int)Math.Round(totalBytes / (1024.0 * 1024.0));
+        }
+
+        private static Dictionary<int, double> ReadLiveVramByPidMB(int adapterVramUsedMB) {
             var map = new Dictionary<int, double>();
             try {
                 var cat = new PerformanceCounterCategory("GPU Process Memory");
                 var data = cat.ReadCategory();
-                if (!data.Contains("Dedicated Usage")) return map;
-                var col = data["Dedicated Usage"];
+                // Prefer "Local Usage" (actual physical resident VRAM on the GPU's local memory segment).
+                // WDDM's "Dedicated Usage" counter can double-count/leak shared surfaces (e.g. NVIDIA Overlay,
+                // DWM) and report tens of GB above physical VRAM.
+                InstanceDataCollection col = null;
+                if (data.Contains("Local Usage")) col = data["Local Usage"];
+                else if (data.Contains("Dedicated Usage")) col = data["Dedicated Usage"];
+                if (col == null) return map;
+
+                InstanceDataCollection committedCol = data.Contains("Total Committed") ? data["Total Committed"] : null;
+
                 foreach (InstanceData inst in col.Values) {
                     string name = inst.InstanceName;
                     if (string.IsNullOrEmpty(name)) continue;
@@ -431,10 +455,23 @@ namespace ZeroHookHUD {
                     if (end <= start) continue;
                     int pid;
                     if (int.TryParse(name.Substring(start, end - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out pid)) {
-                        double mb = inst.RawValue / (1024.0 * 1024.0);
+                        long raw = inst.RawValue;
+                        if (raw < 0) raw = 0;
+                        if (committedCol != null && committedCol.Contains(name)) {
+                            long committed = committedCol[name].RawValue;
+                            if (committed > 0 && raw > committed) raw = committed;
+                        }
+                        double mb = raw / (1024.0 * 1024.0);
                         double prev;
                         if (map.TryGetValue(pid, out prev)) map[pid] = prev + mb;
                         else map[pid] = mb;
+                    }
+                }
+
+                if (adapterVramUsedMB > 0) {
+                    var keys = new List<int>(map.Keys);
+                    foreach (int pid in keys) {
+                        if (map[pid] > adapterVramUsedMB) map[pid] = adapterVramUsedMB;
                     }
                 }
             } catch {}
@@ -475,8 +512,9 @@ namespace ZeroHookHUD {
             }
             probe.HasNvidiaService = IsNvidiaServicePresent();
             probe.NvidiaOverlayEnabled = probe.HasNvidiaService && IsNvidiaOverlayEnabled();
+            probe.AdapterVramUsedMB = ReadLiveAdapterVramUsedMB();
 
-            var vramByPid = ReadLiveVramByPidMB();
+            var vramByPid = ReadLiveVramByPidMB(probe.AdapterVramUsedMB);
             int dummy;
             MeasureProcessGroup(new[] { "dwm" }, vramByPid, out probe.DwmVramMB, out probe.DwmRamMB, out dummy);
             MeasureProcessGroup(new[] { "aida64" }, vramByPid, out probe.AidaVramMB, out probe.AidaRamMB, out dummy);
@@ -599,6 +637,10 @@ namespace ZeroHookHUD {
                 est.EnabledCount++;
                 est.VramMB += probe.ElectronVramMB;
                 est.RamMB  += probe.ElectronRamMB;
+            }
+
+            if (probe.AdapterVramUsedMB > 0 && est.VramMB > probe.AdapterVramUsedMB) {
+                est.VramMB = probe.AdapterVramUsedMB;
             }
 
             return est;
